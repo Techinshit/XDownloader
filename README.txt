@@ -32,6 +32,21 @@ X 미디어 다운로더
    (또는 npm start — 첫 실행 시 동의를 묻고 패키지 자동 설치, 브라우저 열기까지 한 번에)
 3. 브라우저에서 http://127.0.0.1:8080 을 엽니다.
 
+■ 제거 및 의존성 정리
+프로그램을 더 이상 사용하지 않으면 서버 창을 먼저 닫은 뒤 아래 파일을 실행하세요.
+- Windows: uninstall-windows.bat 더블클릭
+- macOS: uninstall-mac.command 더블클릭
+- Linux: ./uninstall-linux.sh 실행
+실행하면 아래 항목을 각각 물어보고, y를 입력한 항목만 제거합니다.
+- 앱 폴더의 node_modules와 빌드 캐시(.vercel, .tanstack 등), Broadcast 임시 파일
+- 런처가 ~/.local/share/xdl/node 에 설치한 Node.js/npm (macOS/Linux)
+- 패키지 관리자(Homebrew/winget/apt/dnf/pacman/zypper)로 설치된 Node.js/npm, yt-dlp, ffmpeg
+  * 시스템 전체에 설치된 Node.js, yt-dlp, ffmpeg는 다른 프로그램이 함께 사용할 수 있으니
+    해당 항목은 다른 프로그램에서도 쓰지 않는지 확인한 뒤 선택하세요.
+- 브라우저에 저장된 쿠키/최근 링크 기록은 브라우저의 사이트 데이터에서 직접 삭제해야 합니다.
+  (http://127.0.0.1:8080)
+- 프로그램 폴더 자체는 자동 삭제하지 않으므로, 정리가 끝나면 폴더를 직접 삭제하세요.
+
 ■ 사용법
 - 게시물 링크를 넣고 찾기를 누른 뒤 저장(또는 모두 저장)합니다.
   - "이미지를 WEBP로", "영상·움짤을 WEBM으로" 체크박스로 저장 형식을 고릅니다. (기본: 둘 다 켜짐)
