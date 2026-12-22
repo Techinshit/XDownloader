@@ -44,6 +44,15 @@ XDownloader 포터블 빌드
   다운로드 파일은 portable/.cache 에 캐시되므로 두 번째 빌드부터는 빠릅니다.
   dist/ 와 .cache/ 는 git에 커밋되지 않습니다.
 
+■ GitHub Actions 자동 빌드
+package.json 버전을 올려 main에 푸시하면 다음과 같이 자동으로 배포됩니다.
+- "Auto version tag" 워크플로가 v<버전> 태그를 생성
+- 새 태그가 만들어졌을 때만 "Portable build" 워크플로가 실행되어
+  darwin-arm64, darwin-x64, linux-x64, linux-arm64, win32-x64 ZIP을 만듭니다
+- 만들어진 ZIP과 .sha256 체크섬이 해당 GitHub Release 자산으로 첨부됩니다
+- 수동 실행: Actions → Portable build → Run workflow
+  (태그를 비우면 빌드만 하고 릴리즈에는 올리지 않습니다)
+
 ■ 주의
   - macOS/Windows 에서는 코드 서명이 없어 첫 실행 시 경고가 나올 수 있습니다.
     (README.txt 에 우회 방법을 적어 두었습니다)

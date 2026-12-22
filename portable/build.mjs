@@ -346,18 +346,10 @@ async function stageTools() {
   log(`  ✓ bin/yt-dlp${ext} (${formatSize(statSync(ytdlp).size)})`);
 
   step("ffmpeg / ffprobe 준비 (정적 빌드)");
-  const release = JSON.parse(
-    readFileSync(
-      await cachedDownload(
-        "https://api.github.com/repos/eugeneware/ffmpeg-static/releases/latest",
-        "ffmpeg-static-release.json",
-      ),
-      "utf8",
-    ),
-  );
-  const tag = release.tag_name;
-  if (!tag) fail("ffmpeg-static 릴리즈 정보를 읽지 못했습니다.");
-  const base = `https://github.com/eugeneware/ffmpeg-static/releases/download/${tag}`;
+  // `releases/latest/download/<asset>` redirects without the REST API, so the
+  // five matrix jobs never hit the (shared, rate-limited) GitHub API quota.
+  const base =
+    "https://github.com/eugeneware/ffmpeg-static/releases/latest/download";
 
   for (const tool of ["ffmpeg", "ffprobe"]) {
     const asset = `${tool}-${target.ffmpeg}.gz`;
