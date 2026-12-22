@@ -15,6 +15,9 @@ concurrency:
 jobs:
   tag:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.create.outputs.tag }}
+      created: ${{ steps.create.outputs.created }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,4 +35,15 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Create and push version tag
+        id: create
         run: node scripts/auto-tag.mjs
+
+  # Only when this run created a new tag, so ordinary pushes stay cheap.
+  portable:
+    needs: tag
+    if: needs.tag.outputs.created == 'true'
+    uses: ./.github/workflows/portable.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    permissions:
+      contents: write

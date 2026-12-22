@@ -8,6 +8,7 @@ XDownloader 포터블 빌드
   node portable/build.mjs
 
   결과: portable/dist/XDownloader-<버전>-<target>/ 와 같은 이름의 .zip
+        (.zip.sha256 체크섬 파일도 함께 생성됩니다)
   실행: 만들어진 폴더의 XDownloader.command (macOS) / XDownloader.sh (Linux) /
         XDownloader.bat (Windows)
 
@@ -17,6 +18,7 @@ XDownloader 포터블 빌드
   --no-node          Node 런타임을 넣지 않음 (시스템 Node.js 사용)
   --no-tools         yt-dlp/ffmpeg/ffprobe 를 넣지 않음 (방송 저장 기능 비활성)
   --no-zip           ZIP 없이 폴더만 생성
+  --skip-build       앱을 다시 빌드하지 않고 기존 .output 사용
   --node-version vX  넣을 Node.js 버전 (기본: 빌드에 쓰는 Node 버전)
 
   예) node portable/build.mjs --target win32-x64 --no-zip

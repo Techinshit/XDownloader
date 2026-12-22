@@ -1,0 +1,133 @@
+name: Portable build
+
+# Builds the install-free portable ZIPs (Node runtime + yt-dlp + ffmpeg inside)
+# for every supported platform and attaches them to the GitHub Release.
+#
+# - Called automatically by "Auto version tag" when a new tag is created.
+# - Can also be run by hand: Actions → Portable build → Run workflow,
+#   optionally with a tag (e.g. v1.0.2) to publish the ZIPs on that release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "릴리즈 태그 (예: v1.0.2). 비우면 빌드만 하고 릴리즈에는 올리지 않습니다."
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: "ZIP을 첨부할 릴리즈 태그"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: portable-${{ inputs.tag || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+
+jobs:
+  build:
+    name: Build app (.output)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build standalone server
+        run: npm run build
+        env:
+          XDL_NITRO_PRESET: node-server
+
+      - name: Upload build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-output
+          path: .output
+          include-hidden-files: true
+          retention-days: 3
+
+  package:
+    name: Package ${{ matrix.target }}
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - darwin-arm64
+          - darwin-x64
+          - linux-x64
+          - linux-arm64
+          - win32-x64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Download build output
+        uses: actions/download-artifact@v4
+        with:
+          name: app-output
+          path: .output
+
+      - name: Assemble portable folder
+        run: node portable/build.mjs --target ${{ matrix.target }} --skip-build
+
+      - name: Upload portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-${{ matrix.target }}
+          path: |
+            portable/dist/*.zip
+            portable/dist/*.sha256
+          retention-days: 14
+
+  release:
+    name: Attach zips to release
+    needs: package
+    if: inputs.tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all portable zips
+        uses: actions/download-artifact@v4
+        with:
+          pattern: portable-*
+          merge-multiple: true
+          path: assets
+
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          ls -lh assets
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" assets/*.zip assets/*.sha256 --clobber
+          else
+            gh release create "$TAG" assets/*.zip assets/*.sha256 \
+              --title "$TAG" --generate-notes
+          fi

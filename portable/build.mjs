@@ -108,6 +108,7 @@ if (!target) {
 const withNode = !has("--no-node");
 const withTools = !has("--no-tools");
 const withZip = !has("--no-zip");
+const skipBuild = has("--skip-build");
 const nodeVersion = argValue("--node-version") ?? `v${process.versions.node}`;
 
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
@@ -234,6 +235,14 @@ function copyTree(from, to) {
 }
 
 async function buildApp() {
+  if (skipBuild) {
+    step("앱 빌드 건너뛰기 (--skip-build, 기존 .output 사용)");
+    const existing = join(ROOT, ".output", "server", "index.mjs");
+    if (!existsSync(existing)) {
+      fail("--skip-build 을 썼지만 .output/server/index.mjs 가 없습니다.");
+    }
+    return;
+  }
   step("앱 빌드 (Nitro node-server)");
   if (!existsSync(join(ROOT, "node_modules"))) {
     log("  node_modules가 없어 npm install을 먼저 실행합니다.");
@@ -543,7 +552,9 @@ function zipStage() {
     );
   }
   log(`  ✓ ${zipPath} (${formatSize(statSync(zipPath).size)})`);
-  log(`  sha256 ${sha256(zipPath)}`);
+  const digest = sha256(zipPath);
+  writeFileSync(`${zipPath}.sha256`, `${digest}  ${zipName}\n`);
+  log(`  sha256 ${digest}`);
   return zipPath;
 }
 

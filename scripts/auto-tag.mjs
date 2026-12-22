@@ -9,7 +9,7 @@
  *   node scripts/auto-tag.mjs             # 태그 생성 후 origin으로 푸시
  *   node scripts/auto-tag.mjs --dry-run   # 확인만
  */
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -21,7 +21,9 @@ const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 export function tagForVersion(version) {
   if (typeof version !== "string" || !SEMVER.test(version)) {
-    throw new Error(`package.json version이 올바른 SemVer가 아닙니다: ${JSON.stringify(version)}`);
+    throw new Error(
+      `package.json version이 올바른 SemVer가 아닙니다: ${JSON.stringify(version)}`,
+    );
   }
   return `v${version}`;
 }
@@ -36,13 +38,24 @@ function run(args, options = {}) {
   return result;
 }
 
+/** Exposes tag/created to later workflow jobs when running on GitHub Actions. */
+function setOutput(name, value) {
+  const file = process.env.GITHUB_OUTPUT;
+  if (!file) return;
+  appendFileSync(file, `${name}=${value}\n`);
+}
+
 function main() {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   const tag = tagForVersion(pkg.version);
+  setOutput("tag", tag);
+  setOutput("created", "false");
 
   const remote = run(["ls-remote", "--tags", "origin", `refs/tags/${tag}`]);
   if (remote.status !== 0) {
-    console.error(remote.stderr.trim() || "origin 원격 저장소를 확인할 수 없습니다.");
+    console.error(
+      remote.stderr.trim() || "origin 원격 저장소를 확인할 수 없습니다.",
+    );
     process.exit(remote.status ?? 1);
   }
 
@@ -52,7 +65,9 @@ function main() {
   }
 
   if (dryRun) {
-    console.log(`[auto-tag] (dry-run) ${tag} 태그를 생성하고 푸시할 예정입니다.`);
+    console.log(
+      `[auto-tag] (dry-run) ${tag} 태그를 생성하고 푸시할 예정입니다.`,
+    );
     return;
   }
 
@@ -81,6 +96,7 @@ function main() {
   }
 
   console.log(`[auto-tag] ${tag} 태그를 생성하고 origin에 푸시했습니다.`);
+  setOutput("created", "true");
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
