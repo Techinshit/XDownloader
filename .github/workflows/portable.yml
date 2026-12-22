@@ -125,9 +125,10 @@ jobs:
         run: |
           set -euo pipefail
           ls -lh assets
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" assets/*.zip assets/*.sha256 --clobber
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" assets/*.zip assets/*.sha256 \
+              --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" assets/*.zip assets/*.sha256 \
-              --title "$TAG" --generate-notes
+              --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
           fi
