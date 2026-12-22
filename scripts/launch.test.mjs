@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
@@ -10,18 +11,24 @@ import {
   askConsent,
   buildToolInstallPlan,
   canListenOnPort,
+  compareSemver,
   depsInstalled,
   findExecutable,
   formatCommand,
   isAppRunning,
+  isNewerVersion,
   isNodeSupported,
   isPortFree,
   isPortReachable,
+  latestVersionFromTags,
   nodeMajor,
   optionalToolsMissing,
   parseLauncherArgs,
+  parseSemver,
   parseYesNo,
+  readPackageVersion,
   resolveNpmTool,
+  updateIfAvailable,
   waitForApp,
 } from "./launch.mjs";
 
@@ -33,39 +40,171 @@ test("parses launcher flags and the no-open/yes env switches", () => {
   assert.deepEqual(parseLauncherArgs([], {}), {
     noOpen: false,
     yes: false,
+    noUpdate: false,
     help: false,
     error: null,
   });
   assert.deepEqual(parseLauncherArgs(["--no-open"], {}), {
     noOpen: true,
     yes: false,
+    noUpdate: false,
     help: false,
     error: null,
   });
   assert.deepEqual(parseLauncherArgs(["--yes"], {}), {
     noOpen: false,
     yes: true,
+    noUpdate: false,
     help: false,
     error: null,
   });
   assert.equal(parseLauncherArgs(["-y"], {}).yes, true);
   assert.equal(parseLauncherArgs([], { XDL_NO_OPEN: "1" }).noOpen, true);
   assert.equal(parseLauncherArgs([], { XDL_NO_OPEN: "true" }).noOpen, true);
-  assert.equal(parseLauncherArgs(["--no-open"], { XDL_NO_OPEN: "0" }).noOpen, true);
+  assert.equal(
+    parseLauncherArgs(["--no-open"], { XDL_NO_OPEN: "0" }).noOpen,
+    true,
+  );
   assert.equal(parseLauncherArgs([], { XDL_NO_OPEN: "0" }).noOpen, false);
   assert.equal(parseLauncherArgs([], { XDL_YES: "1" }).yes, true);
   assert.equal(parseLauncherArgs([], { XDL_YES: "true" }).yes, true);
   assert.equal(parseLauncherArgs([], { XDL_YES: "0" }).yes, false);
+  assert.equal(parseLauncherArgs(["--no-update"], {}).noUpdate, true);
+  assert.equal(parseLauncherArgs([], { XDL_NO_UPDATE: "1" }).noUpdate, true);
+  assert.equal(parseLauncherArgs([], { XDL_NO_UPDATE: "0" }).noUpdate, false);
   assert.equal(parseLauncherArgs(["--help"], {}).help, true);
   assert.match(parseLauncherArgs(["--bogus"], {}).error, /--bogus/);
 });
 
+test("compares semantic versions and finds the latest release tag", () => {
+  assert.equal(isNewerVersion("1.0.1", "1.0.0"), true);
+  assert.equal(isNewerVersion("1.0.0", "1.0.0"), false);
+  assert.equal(isNewerVersion("0.9.9", "1.0.0"), false);
+  assert.equal(isNewerVersion("1.1.0-beta.1", "1.0.0"), true);
+  assert.equal(isNewerVersion("1.0.0-beta.1", "1.0.0"), false);
+  assert.equal(isNewerVersion("not-a-version", "1.0.0"), false);
+  assert.equal(compareSemver("1.0.0", "1.0.0"), 0);
+  assert.equal(compareSemver("1.10.0", "1.9.0"), 1);
+  assert.equal(compareSemver("1.0.0-alpha", "1.0.0-alpha.1"), -1);
+  assert.equal(parseSemver("v1.2.3-beta.1")?.major, 1);
+
+  const tags = [
+    "aaa\trefs/tags/v1.0.0",
+    "bbb\trefs/tags/v1.2.0",
+    "ccc\trefs/tags/v1.10.0",
+    "ddd\trefs/tags/v1.9.9",
+    "eee\trefs/tags/not-a-version",
+  ].join("\n");
+  assert.equal(latestVersionFromTags(tags), "1.10.0");
+  assert.equal(latestVersionFromTags(""), null);
+});
+
+function runGit(cwd, args) {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+test("asks consent and updates a git clone to the latest remote tag", async () => {
+  const base = makeTempDir("launch-update-");
+  const origin = join(base, "origin.git");
+  const local = join(base, "local");
+  const publisher = join(base, "publisher");
+  mkdirSync(origin, { recursive: true });
+  mkdirSync(local, { recursive: true });
+  runGit(origin, ["init", "--bare"]);
+  runGit(local, ["init", "-b", "main"]);
+  runGit(local, ["config", "user.email", "test@example.com"]);
+  runGit(local, ["config", "user.name", "Tester"]);
+  writeFileSync(
+    join(local, "package.json"),
+    JSON.stringify({ name: "app", version: "1.0.0" }),
+  );
+  runGit(local, ["add", "package.json"]);
+  runGit(local, ["commit", "-m", "v1.0.0"]);
+  runGit(local, ["remote", "add", "origin", origin]);
+  runGit(local, ["push", "-u", "origin", "main"]);
+  runGit(local, ["tag", "v1.0.0"]);
+  runGit(local, ["push", "origin", "v1.0.0"]);
+
+  runGit(base, ["clone", origin, publisher]);
+  runGit(publisher, ["config", "user.email", "test@example.com"]);
+  runGit(publisher, ["config", "user.name", "Tester"]);
+  writeFileSync(
+    join(publisher, "package.json"),
+    JSON.stringify({ name: "app", version: "1.0.1" }),
+  );
+  runGit(publisher, ["add", "package.json"]);
+  runGit(publisher, ["commit", "-m", "v1.0.1"]);
+  runGit(publisher, ["tag", "v1.0.1"]);
+  runGit(publisher, ["push", "origin", "main"]);
+  runGit(publisher, ["push", "origin", "v1.0.1"]);
+
+  const npmTool = { command: "npm", args: [], shell: false };
+  const logs = [];
+  const upToDate = await updateIfAvailable({
+    root: local,
+    npmTool,
+    yes: true,
+    log: (line) => logs.push(line),
+  });
+  assert.equal(upToDate.status, "updated");
+  assert.equal(upToDate.version, "1.0.1");
+  assert.equal(readPackageVersion(local), "1.0.1");
+
+  const again = await updateIfAvailable({
+    root: local,
+    npmTool,
+    yes: true,
+    log: (line) => logs.push(line),
+  });
+  assert.equal(again.status, "up-to-date");
+  assert.equal(again.version, "1.0.1");
+
+  writeFileSync(
+    join(publisher, "package.json"),
+    JSON.stringify({ name: "app", version: "1.0.2" }),
+  );
+  runGit(publisher, ["add", "package.json"]);
+  runGit(publisher, ["commit", "-m", "v1.0.2"]);
+  runGit(publisher, ["tag", "v1.0.2"]);
+  runGit(publisher, ["push", "origin", "main"]);
+  runGit(publisher, ["push", "origin", "v1.0.2"]);
+
+  const declined = await updateIfAvailable({
+    root: local,
+    npmTool,
+    yes: false,
+    input: new PassThrough(),
+    log: (line) => logs.push(line),
+  });
+  assert.equal(declined.status, "declined");
+  assert.equal(readPackageVersion(local), "1.0.1");
+
+  // A folder that is not a git clone should skip updates silently.
+  const plain = makeTempDir("launch-update-plain-");
+  writeFileSync(
+    join(plain, "package.json"),
+    JSON.stringify({ version: "1.0.0" }),
+  );
+  const skipped = await updateIfAvailable({ root: plain, npmTool, yes: true });
+  assert.equal(skipped.status, "not-git");
+});
+
 test("understands yes/no answers", () => {
   for (const answer of ["", " ", "y", "Y", "yes", "네", "예", "ㅇ"]) {
-    assert.equal(parseYesNo(answer), true, `expected yes for ${JSON.stringify(answer)}`);
+    assert.equal(
+      parseYesNo(answer),
+      true,
+      `expected yes for ${JSON.stringify(answer)}`,
+    );
   }
   for (const answer of ["n", "N", "no", "아니오", "아니요"]) {
-    assert.equal(parseYesNo(answer), false, `expected no for ${JSON.stringify(answer)}`);
+    assert.equal(
+      parseYesNo(answer),
+      false,
+      `expected no for ${JSON.stringify(answer)}`,
+    );
   }
   assert.equal(parseYesNo("maybe"), null);
 });
@@ -73,7 +212,10 @@ test("understands yes/no answers", () => {
 test("askConsent prompts only in a TTY, defaults to yes, and re-asks invalid input", async () => {
   const nonTty = new PassThrough();
   assert.equal(await askConsent("설치할까요?", { input: nonTty }), false);
-  assert.equal(await askConsent("설치할까요?", { yes: true, input: nonTty }), true);
+  assert.equal(
+    await askConsent("설치할까요?", { yes: true, input: nonTty }),
+    true,
+  );
 
   async function run(input, options = {}) {
     const stdin = new PassThrough();
@@ -85,7 +227,11 @@ test("askConsent prompts only in a TTY, defaults to yes, and re-asks invalid inp
         callback();
       },
     });
-    const promise = askConsent("설치할까요?", { input: stdin, output: stdout, ...options });
+    const promise = askConsent("설치할까요?", {
+      input: stdin,
+      output: stdout,
+      ...options,
+    });
     stdin.write(input);
     stdin.end();
     return { answer: await promise, output };
@@ -123,7 +269,9 @@ test("resolves npm next to the current node binary", () => {
 
   // POSIX layout: <prefix>/bin/node + <prefix>/lib/node_modules/npm/bin/npm-cli.js
   const npmCli = join(root, "lib", "node_modules", "npm", "bin", "npm-cli.js");
-  mkdirSync(join(root, "lib", "node_modules", "npm", "bin"), { recursive: true });
+  mkdirSync(join(root, "lib", "node_modules", "npm", "bin"), {
+    recursive: true,
+  });
   writeFileSync(npmCli, "");
   assert.deepEqual(resolveNpmTool(execPath, "linux"), {
     command: execPath,
@@ -174,7 +322,10 @@ test("detects whether dependencies are installed", () => {
 test("finds executables in PATH and reports missing optional tools", () => {
   const dir = makeTempDir("launch-tools-");
   writeFileSync(join(dir, "yt-dlp"), "");
-  assert.equal(findExecutable("yt-dlp", "linux", { PATH: dir }), join(dir, "yt-dlp"));
+  assert.equal(
+    findExecutable("yt-dlp", "linux", { PATH: dir }),
+    join(dir, "yt-dlp"),
+  );
   assert.equal(findExecutable("ffmpeg", "linux", { PATH: dir }), null);
   assert.deepEqual(optionalToolsMissing("linux", { PATH: dir }), ["ffmpeg"]);
 
@@ -240,10 +391,16 @@ test("builds tool install plans for Homebrew, winget and Linux package managers"
     isRoot: false,
   });
   assert.equal(sudoPlan.manager, "apt");
-  assert.equal(sudoPlan.summary, "sudo apt-get update && sudo apt-get install -y ffmpeg");
+  assert.equal(
+    sudoPlan.summary,
+    "sudo apt-get update && sudo apt-get install -y ffmpeg",
+  );
   assert.deepEqual(sudoPlan.steps, [
     { command: join(linuxDir, "sudo"), args: ["apt-get", "update"] },
-    { command: join(linuxDir, "sudo"), args: ["apt-get", "install", "-y", "ffmpeg"] },
+    {
+      command: join(linuxDir, "sudo"),
+      args: ["apt-get", "install", "-y", "ffmpeg"],
+    },
   ]);
 
   const rootPlan = buildToolInstallPlan(["ffmpeg"], {
@@ -264,13 +421,28 @@ test("builds tool install plans for Homebrew, winget and Linux package managers"
     env: { PATH: pacmanDir },
   });
   assert.equal(pacmanPlan.manager, "pacman");
-  assert.deepEqual(pacmanPlan.steps[0].args, ["pacman", "-S", "--needed", "--noconfirm", "yt-dlp"]);
+  assert.deepEqual(pacmanPlan.steps[0].args, [
+    "pacman",
+    "-S",
+    "--needed",
+    "--noconfirm",
+    "yt-dlp",
+  ]);
 
-  assert.equal(buildToolInstallPlan(["yt-dlp"], { platform: "freebsd", env: { PATH: "" } }), null);
+  assert.equal(
+    buildToolInstallPlan(["yt-dlp"], {
+      platform: "freebsd",
+      env: { PATH: "" },
+    }),
+    null,
+  );
   assert.equal(buildToolInstallPlan([], { platform: "darwin" }), null);
 
   assert.equal(
-    formatCommand({ command: "/opt/My Tools/brew", args: ["install", "ffmpeg"] }),
+    formatCommand({
+      command: "/opt/My Tools/brew",
+      args: ["install", "ffmpeg"],
+    }),
     '"/opt/My Tools/brew" install ffmpeg',
   );
 });

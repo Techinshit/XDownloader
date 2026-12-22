@@ -9,7 +9,7 @@
  * only opens the browser.
  */
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { constants as osConstants } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -25,22 +25,26 @@ export const READY_TIMEOUT_MS = 180_000;
 export function parseLauncherArgs(argv, env = {}) {
   let noOpen = env.XDL_NO_OPEN === "1" || env.XDL_NO_OPEN === "true";
   let yes = env.XDL_YES === "1" || env.XDL_YES === "true";
+  let noUpdate = env.XDL_NO_UPDATE === "1" || env.XDL_NO_UPDATE === "true";
   let help = false;
   for (const arg of argv) {
     if (arg === "--no-open") noOpen = true;
     else if (arg === "--yes" || arg === "-y") yes = true;
+    else if (arg === "--no-update") noUpdate = true;
     else if (arg === "--help" || arg === "-h") help = true;
-    else return { noOpen, yes, help, error: `알 수 없는 옵션: ${arg}` };
+    else
+      return { noOpen, yes, noUpdate, help, error: `알 수 없는 옵션: ${arg}` };
   }
-  return { noOpen, yes, help, error: null };
+  return { noOpen, yes, noUpdate, help, error: null };
 }
 
 function helpText() {
   return [
     "사용법: node scripts/launch.mjs [옵션]",
-    "  --yes, -y   누락된 패키지 설치 동의를 묻지 않고 자동 설치합니다.",
-    "  --no-open   브라우저를 자동으로 열지 않습니다.",
-    "  --help      이 도움말을 보여줍니다.",
+    "  --yes, -y     패키지 설치·새 버전 업데이트 동의를 묻지 않고 자동으로 진행합니다.",
+    "  --no-update   새 버전 확인과 업데이트를 건너뜁니다.",
+    "  --no-open     브라우저를 자동으로 열지 않습니다.",
+    "  --help        이 도움말을 보여줍니다.",
   ].join("\n");
 }
 
@@ -86,6 +90,87 @@ export function isNodeSupported(version = process.versions.node) {
   return nodeMajor(version) >= MIN_NODE_MAJOR;
 }
 
+export function parseSemver(version) {
+  const match =
+    /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
+      String(version ?? "").trim(),
+    );
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] ? match[4].split(".") : [],
+  };
+}
+
+export function compareSemver(a, b) {
+  const left = typeof a === "string" ? parseSemver(a) : a;
+  const right = typeof b === "string" ? parseSemver(b) : b;
+  if (!left || !right) return 0;
+  for (const key of ["major", "minor", "patch"]) {
+    if (left[key] !== right[key]) return left[key] > right[key] ? 1 : -1;
+  }
+  const lp = left.prerelease;
+  const rp = right.prerelease;
+  if (lp.length === 0 && rp.length === 0) return 0;
+  if (lp.length === 0) return 1;
+  if (rp.length === 0) return -1;
+  const length = Math.max(lp.length, rp.length);
+  for (let index = 0; index < length; index += 1) {
+    const l = lp[index];
+    const r = rp[index];
+    if (l === undefined) return -1;
+    if (r === undefined) return 1;
+    if (l === r) continue;
+    const lNumeric = /^\d+$/.test(l);
+    const rNumeric = /^\d+$/.test(r);
+    if (lNumeric && rNumeric) return Number(l) > Number(r) ? 1 : -1;
+    if (lNumeric) return -1;
+    if (rNumeric) return 1;
+    return l > r ? 1 : -1;
+  }
+  return 0;
+}
+
+export function isNewerVersion(candidate, current) {
+  const next = parseSemver(candidate);
+  const installed = parseSemver(current);
+  if (!next || !installed) return false;
+  return compareSemver(next, installed) > 0;
+}
+
+/** Highest vX.Y.Z tag from `git ls-remote --tags --refs origin` output. */
+export function latestVersionFromTags(output) {
+  let best = null;
+  let bestParsed = null;
+  for (const rawLine of String(output ?? "").split(/\r?\n/)) {
+    const ref = rawLine.trim().split(/\s+/).pop() ?? "";
+    const match =
+      /^refs\/tags\/(v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/.exec(
+        ref,
+      );
+    if (!match) continue;
+    const version = match[1].replace(/^v/, "");
+    const parsed = parseSemver(version);
+    if (!parsed) continue;
+    if (!bestParsed || compareSemver(parsed, bestParsed) > 0) {
+      best = version;
+      bestParsed = parsed;
+    }
+  }
+  return best;
+}
+
+export function readPackageVersion(root) {
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    return typeof pkg?.version === "string" ? pkg.version : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Prefer the npm CLI shipped next to the current node binary so a launcher that
  * found Node outside PATH still has npm. Falls back to npm on PATH.
@@ -97,7 +182,16 @@ export function resolveNpmTool(execPath, platform) {
       ? [join(binDir, "node_modules", "npm", "bin", "npm-cli.js")]
       : [
           join(binDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
-          join(binDir, "..", "libexec", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+          join(
+            binDir,
+            "..",
+            "libexec",
+            "lib",
+            "node_modules",
+            "npm",
+            "bin",
+            "npm-cli.js",
+          ),
         ];
   for (const candidate of candidates) {
     if (existsSync(candidate)) {
@@ -116,12 +210,17 @@ export function depsInstalled(root) {
   );
 }
 
-export function findExecutable(name, platform = process.platform, env = process.env) {
+export function findExecutable(
+  name,
+  platform = process.platform,
+  env = process.env,
+) {
   const dirs = (env.PATH ?? env.Path ?? "").split(delimiter).filter(Boolean);
   if (platform === "darwin") dirs.push("/opt/homebrew/bin", "/usr/local/bin");
   else if (platform === "win32") {
     const localAppData = env.LOCALAPPDATA ?? env.LocalAppData;
-    if (localAppData) dirs.push(join(localAppData, "Microsoft", "WinGet", "Links"));
+    if (localAppData)
+      dirs.push(join(localAppData, "Microsoft", "WinGet", "Links"));
   } else dirs.push("/usr/local/bin", "/usr/bin", "/bin");
 
   const extensions =
@@ -130,14 +229,21 @@ export function findExecutable(name, platform = process.platform, env = process.
       : [""];
   for (const dir of dirs) {
     for (const ext of extensions) {
-      const candidate = join(dir, platform === "win32" ? `${name}${ext}` : name);
+      const candidate = join(
+        dir,
+        platform === "win32" ? `${name}${ext}` : name,
+      );
       if (existsSync(candidate)) return candidate;
     }
   }
   return null;
 }
 
-export function openBrowser(url, platform = process.platform, env = process.env) {
+export function openBrowser(
+  url,
+  platform = process.platform,
+  env = process.env,
+) {
   let command;
   let args;
   if (platform === "darwin") {
@@ -227,18 +333,28 @@ export async function isPortFree(port, host = "0.0.0.0") {
 
 export async function waitForApp(
   url = APP_URL,
-  { timeoutMs = READY_TIMEOUT_MS, pollMs = 300, ready = isAppRunning, hasExited = () => false } = {},
+  {
+    timeoutMs = READY_TIMEOUT_MS,
+    pollMs = 300,
+    ready = isAppRunning,
+    hasExited = () => false,
+  } = {},
 ) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     if (hasExited()) return { ready: false, exited: true, timedOut: false };
-    if (await ready(url)) return { ready: true, exited: false, timedOut: false };
-    if (Date.now() >= deadline) return { ready: false, exited: false, timedOut: true };
+    if (await ready(url))
+      return { ready: true, exited: false, timedOut: false };
+    if (Date.now() >= deadline)
+      return { ready: false, exited: false, timedOut: true };
     await delay(pollMs);
   }
 }
 
-export function optionalToolsMissing(platform = process.platform, env = process.env) {
+export function optionalToolsMissing(
+  platform = process.platform,
+  env = process.env,
+) {
   const missing = [];
   if (!findExecutable("yt-dlp", platform, env)) missing.push("yt-dlp");
   if (!findExecutable("ffmpeg", platform, env)) missing.push("ffmpeg");
@@ -289,7 +405,9 @@ export function buildToolInstallPlan(
     }));
     return {
       manager: "winget",
-      summary: steps.map((step) => `winget ${step.args.join(" ")}`).join(" && "),
+      summary: steps
+        .map((step) => `winget ${step.args.join(" ")}`)
+        .join(" && "),
       steps,
     };
   }
@@ -345,17 +463,28 @@ function runCommand(step, { cwd, env = process.env, stdio = "inherit" } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(step.command, step.args, { cwd, env, stdio, shell: step.shell ?? false });
+      child = spawn(step.command, step.args, {
+        cwd,
+        env,
+        stdio,
+        shell: step.shell ?? false,
+      });
     } catch (error) {
       resolve({ code: 1, signal: null, error });
       return;
     }
     child.once("error", (error) => resolve({ code: 1, signal: null, error }));
-    child.once("exit", (code, signal) => resolve({ code: code ?? 1, signal, error: null }));
+    child.once("exit", (code, signal) =>
+      resolve({ code: code ?? 1, signal, error: null }),
+    );
   });
 }
 
-function spawnNpm(npmTool, npmArgs, { cwd, env = process.env, stdio = "inherit", detached = false }) {
+function spawnNpm(
+  npmTool,
+  npmArgs,
+  { cwd, env = process.env, stdio = "inherit", detached = false },
+) {
   return spawn(npmTool.command, [...npmTool.args, ...npmArgs], {
     cwd,
     env,
@@ -375,8 +504,174 @@ function runNpm(npmTool, npmArgs, options) {
       return;
     }
     child.once("error", (error) => resolve({ code: 1, signal: null, error }));
-    child.once("exit", (code, signal) => resolve({ code: code ?? 0, signal, error: null }));
+    child.once("exit", (code, signal) =>
+      resolve({ code: code ?? 0, signal, error: null }),
+    );
   });
+}
+
+function runGitCapture(args, { cwd, timeoutMs = 15_000 } = {}) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn("git", args, {
+        cwd,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch (error) {
+      resolve({ code: 1, stdout: "", stderr: "", error });
+      return;
+    }
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // The process already exited.
+      }
+    }, timeoutMs);
+    child.stdout?.on("data", (chunk) => {
+      stdout += chunk.toString();
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderr += chunk.toString();
+    });
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    child.once("error", (error) => finish({ code: 1, stdout, stderr, error }));
+    child.once("exit", (code, signal) =>
+      finish({ code: code ?? 1, stdout, stderr, signal, error: null }),
+    );
+  });
+}
+
+/**
+ * Check the latest version tag on `origin` and, with the user's consent, pull
+ * it immediately before the server starts. Skips quietly when the folder is
+ * not a git clone, has no version, or cannot reach the remote.
+ */
+export async function updateIfAvailable({
+  root,
+  npmTool,
+  yes = false,
+  input = process.stdin,
+  output = process.stdout,
+  log = console.log,
+  errorLog = console.error,
+} = {}) {
+  const git = (args, timeoutMs = 15_000) =>
+    runGitCapture(args, { cwd: root, timeoutMs });
+
+  const repo = await git(["rev-parse", "--is-inside-work-tree"], 3000);
+  if (repo.code !== 0 || repo.stdout.trim() !== "true")
+    return { status: "not-git" };
+
+  const currentVersion = readPackageVersion(root);
+  if (!parseSemver(currentVersion)) return { status: "no-version" };
+
+  const remote = await git(["ls-remote", "--tags", "--refs", "origin"], 8000);
+  if (remote.code !== 0) return { status: "unreachable" };
+
+  const latestVersion = latestVersionFromTags(remote.stdout);
+  if (!latestVersion || !isNewerVersion(latestVersion, currentVersion)) {
+    return { status: "up-to-date", version: currentVersion };
+  }
+
+  log(`새 버전 v${latestVersion}이(가) 있습니다. (현재 v${currentVersion})`);
+  if (!yes && !input.isTTY) {
+    log(
+      "터미널에서 다시 실행해 동의하면 바로 업데이트됩니다. (또는 --yes 옵션)",
+    );
+    return { status: "declined", version: currentVersion, latestVersion };
+  }
+
+  const agreed = await askConsent(`지금 v${latestVersion}로 업데이트할까요?`, {
+    yes,
+    input,
+    output,
+  });
+  if (!agreed) {
+    log(
+      `업데이트를 건너뛰었습니다. 현재 버전(v${currentVersion})으로 실행합니다.`,
+    );
+    return { status: "declined", version: currentVersion, latestVersion };
+  }
+
+  log("업데이트를 내려받는 중...");
+  const before = await git(["rev-parse", "HEAD"], 5000);
+  let pull = await git(["pull", "--ff-only"], 120_000);
+  if (
+    pull.code !== 0 &&
+    /no tracking information|no upstream/i.test(pull.stderr ?? "")
+  ) {
+    pull = await git(["pull", "--ff-only", "origin", "main"], 120_000);
+  }
+  if (pull.code !== 0) {
+    errorLog("자동 업데이트에 실패했습니다. 현재 버전으로 계속 실행합니다.");
+    const detail = (pull.error?.message ?? pull.stderr ?? "").trim();
+    if (detail) errorLog(detail);
+    return { status: "failed", version: currentVersion, latestVersion };
+  }
+
+  const after = await git(["rev-parse", "HEAD"], 5000);
+  const updatedVersion = readPackageVersion(root);
+  if (!isNewerVersion(updatedVersion, currentVersion)) {
+    if (before.stdout.trim() === after.stdout.trim()) {
+      log(
+        "현재 브랜치에는 적용할 새 버전이 없습니다. 현재 버전으로 실행합니다.",
+      );
+    } else {
+      log(
+        `업데이트 후 버전을 확인하지 못했습니다. 현재 버전(${updatedVersion ?? currentVersion})으로 실행합니다.`,
+      );
+    }
+    return {
+      status: "unchanged",
+      version: updatedVersion ?? currentVersion,
+      latestVersion,
+    };
+  }
+
+  log(`v${updatedVersion}로 업데이트되었습니다.`);
+
+  if (before.code === 0 && after.code === 0 && depsInstalled(root)) {
+    const changed = await git(
+      ["diff", "--name-only", before.stdout.trim(), after.stdout.trim()],
+      5000,
+    );
+    const files = changed.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (files.includes("package.json") || files.includes("package-lock.json")) {
+      log("변경된 패키지를 설치합니다...");
+      const install = await runNpm(
+        npmTool,
+        ["install", "--include=dev", "--no-audit", "--no-fund"],
+        { cwd: root, stdio: "inherit" },
+      );
+      if (install.code !== 0) {
+        errorLog(
+          "패키지 설치에 실패했습니다. 문제가 있으면 다시 실행해 주세요.",
+        );
+      }
+    }
+  }
+
+  return {
+    status: "updated",
+    version: updatedVersion,
+    previousVersion: currentVersion,
+    latestVersion,
+  };
 }
 
 function exitStatusForSignal(signal) {
@@ -408,8 +703,12 @@ export async function main(argv = process.argv.slice(2)) {
   }
 
   if (!isNodeSupported()) {
-    console.error(`Node.js ${MIN_NODE_MAJOR} 이상이 필요합니다. (현재 v${process.versions.node})`);
-    console.error("https://nodejs.org/ko/download 에서 LTS 버전을 설치한 뒤 다시 실행해 주세요.");
+    console.error(
+      `Node.js ${MIN_NODE_MAJOR} 이상이 필요합니다. (현재 v${process.versions.node})`,
+    );
+    console.error(
+      "https://nodejs.org/ko/download 에서 LTS 버전을 설치한 뒤 다시 실행해 주세요.",
+    );
     return 1;
   }
 
@@ -430,11 +729,17 @@ export async function main(argv = process.argv.slice(2)) {
       return 0;
     }
     console.error(`포트 ${APP_PORT}을 다른 프로그램이 이미 사용하고 있습니다.`);
-    console.error("다른 프로그램이나 이전에 실행한 서버 창을 닫은 뒤 다시 실행해 주세요.");
+    console.error(
+      "다른 프로그램이나 이전에 실행한 서버 창을 닫은 뒤 다시 실행해 주세요.",
+    );
     return 1;
   }
 
   const npmTool = resolveNpmTool(process.execPath, process.platform);
+
+  if (!args.noUpdate) {
+    await updateIfAvailable({ root, npmTool, yes: args.yes });
+  }
 
   if (!depsInstalled(root)) {
     console.log("처음 실행에 필요한 패키지(node_modules)가 없습니다.");
@@ -445,9 +750,12 @@ export async function main(argv = process.argv.slice(2)) {
       );
       return 1;
     }
-    const agreed = await askConsent("지금 필요한 패키지를 자동으로 설치할까요?", {
-      yes: args.yes,
-    });
+    const agreed = await askConsent(
+      "지금 필요한 패키지를 자동으로 설치할까요?",
+      {
+        yes: args.yes,
+      },
+    );
     if (!agreed) {
       console.error(
         "패키지 설치를 건너뛰었습니다. 웹을 실행하려면 다시 실행해서 설치에 동의하거나 직접 `npm install`을 실행해 주세요.",
@@ -462,15 +770,21 @@ export async function main(argv = process.argv.slice(2)) {
     );
     if (install.error) {
       console.error("패키지 설치에 실패했습니다: npm을 찾을 수 없습니다.");
-      console.error("Node.js를 공식 설치 프로그램으로 다시 설치한 뒤 실행해 주세요.");
+      console.error(
+        "Node.js를 공식 설치 프로그램으로 다시 설치한 뒤 실행해 주세요.",
+      );
       return 1;
     }
     if (install.code !== 0) {
-      console.error("패키지 설치에 실패했습니다. 네트워크 연결을 확인한 뒤 다시 실행해 주세요.");
+      console.error(
+        "패키지 설치에 실패했습니다. 네트워크 연결을 확인한 뒤 다시 실행해 주세요.",
+      );
       return 1;
     }
     if (!depsInstalled(root)) {
-      console.error("패키지 설치는 끝났지만 Vite를 찾지 못했습니다. 폴더를 확인한 뒤 다시 실행해 주세요.");
+      console.error(
+        "패키지 설치는 끝났지만 Vite를 찾지 못했습니다. 폴더를 확인한 뒤 다시 실행해 주세요.",
+      );
       return 1;
     }
   }
@@ -483,7 +797,9 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (!(await isPortFree(APP_PORT))) {
     console.error(`포트 ${APP_PORT}을 다른 프로그램이 이미 사용하고 있습니다.`);
-    console.error("다른 프로그램이나 이전에 실행한 서버 창을 닫은 뒤 다시 실행해 주세요.");
+    console.error(
+      "다른 프로그램이나 이전에 실행한 서버 창을 닫은 뒤 다시 실행해 주세요.",
+    );
     return 1;
   }
 
@@ -554,9 +870,16 @@ export async function main(argv = process.argv.slice(2)) {
   const detached = process.platform !== "win32";
   let child;
   try {
-    child = spawnNpm(npmTool, ["run", "dev"], { cwd: root, stdio: "inherit", detached });
+    child = spawnNpm(npmTool, ["run", "dev"], {
+      cwd: root,
+      stdio: "inherit",
+      detached,
+    });
   } catch (error) {
-    console.error("서버를 시작하지 못했습니다:", error instanceof Error ? error.message : error);
+    console.error(
+      "서버를 시작하지 못했습니다:",
+      error instanceof Error ? error.message : error,
+    );
     return 1;
   }
 
@@ -583,10 +906,14 @@ export async function main(argv = process.argv.slice(2)) {
     if (process.platform === "win32") {
       // child.kill() only stops npm.cmd; taskkill /T also stops the Vite child.
       try {
-        const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-          stdio: "ignore",
-          windowsHide: true,
-        });
+        const killer = spawn(
+          "taskkill",
+          ["/pid", String(child.pid), "/T", "/F"],
+          {
+            stdio: "ignore",
+            windowsHide: true,
+          },
+        );
         killer.on("error", () => {
           try {
             child.kill();
@@ -644,16 +971,24 @@ export async function main(argv = process.argv.slice(2)) {
   if (readiness.ready) {
     console.log(`웹이 준비되었습니다: ${APP_URL}`);
     if (args.noOpen) {
-      console.log("브라우저를 자동으로 열지 않았습니다. 위 주소를 직접 여세요.");
+      console.log(
+        "브라우저를 자동으로 열지 않았습니다. 위 주소를 직접 여세요.",
+      );
     } else if (openBrowser(APP_URL)) {
       console.log("기본 브라우저로 열었습니다.");
     } else {
-      console.log(`브라우저를 자동으로 열지 못했습니다. 직접 여세요: ${APP_URL}`);
+      console.log(
+        `브라우저를 자동으로 열지 못했습니다. 직접 여세요: ${APP_URL}`,
+      );
     }
-    console.log("종료하려면 이 창에서 Ctrl+C를 누르세요. (창을 닫아도 종료됩니다)");
+    console.log(
+      "종료하려면 이 창에서 Ctrl+C를 누르세요. (창을 닫아도 종료됩니다)",
+    );
   } else if (!stopSignal && readiness.timedOut) {
     timedOut = true;
-    console.error("서버가 제한 시간 안에 준비되지 않았습니다. 위 로그를 확인해 주세요.");
+    console.error(
+      "서버가 제한 시간 안에 준비되지 않았습니다. 위 로그를 확인해 주세요.",
+    );
     signalChildWithEscalation("SIGTERM");
   }
 
@@ -669,14 +1004,19 @@ export async function main(argv = process.argv.slice(2)) {
   if (stopSignal) return exitStatusForSignal(stopSignal);
   if (timedOut) return 1;
   if (result.error) {
-    console.error("서버를 시작하지 못했습니다:", result.error.message ?? result.error);
+    console.error(
+      "서버를 시작하지 못했습니다:",
+      result.error.message ?? result.error,
+    );
     return 1;
   }
   if (!readiness.ready) {
     console.error(
       `서버가 시작되기 전에 종료되었습니다 (${result.signal ? `신호 ${result.signal}` : `코드 ${result.code}`}). 위 로그를 확인해 주세요.`,
     );
-    return typeof result.code === "number" && result.code !== 0 ? result.code : 1;
+    return typeof result.code === "number" && result.code !== 0
+      ? result.code
+      : 1;
   }
   if (result.code === 0) return 0;
 
