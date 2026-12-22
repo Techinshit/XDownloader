@@ -1,7 +1,10 @@
 import { type MediaItem, type MediaKind, type TweetCard } from "@/lib/tweet";
 
-const BEARER =
+// Public X web-client bearer token (not a user credential). Override with
+// VITE_X_BEARER_TOKEN if X rotates it without waiting for an app update.
+const DEFAULT_BEARER =
   "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
+const BEARER = import.meta.env.VITE_X_BEARER_TOKEN?.trim() || DEFAULT_BEARER;
 
 const QUERY_IDS = [
   "U8lc5aomF5krJzZ9vJ9wxg",
