@@ -47,6 +47,15 @@ X 미디어 다운로더
   (http://127.0.0.1:8080)
 - 프로그램 폴더 자체는 자동 삭제하지 않으므로, 정리가 끝나면 폴더를 직접 삭제하세요.
 
+■ 포터블(설치 불필요) 빌드
+이 폴더를 직접 실행하지 않고, Node.js·yt-dlp·ffmpeg를 모두 안에 담은 실행 폴더를
+만들어 배포할 수 있습니다. (개발자용)
+- 만들기: node portable/build.mjs  (또는 npm run portable)
+- 결과: portable/dist/XDownloader-<버전>-<플랫폼>/ 와 같은 이름의 .zip
+- 사용자는 압축을 풀고 XDownloader.command(macOS) / XDownloader.sh(Linux) /
+  XDownloader.bat(Windows)만 실행하면 됩니다. npm·Node 설치가 필요 없습니다.
+- 자세한 옵션은 portable/README.txt 를 참고하세요.
+
 ■ 사용법
 - 게시물 링크를 넣고 찾기를 누른 뒤 저장(또는 모두 저장)합니다.
   - "이미지를 WEBP로", "영상·움짤을 WEBM으로" 체크박스로 저장 형식을 고릅니다. (기본: 둘 다 켜짐)

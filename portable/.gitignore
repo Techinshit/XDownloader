@@ -1,0 +1,3 @@
+# Portable build output and download cache
+dist/
+.cache/

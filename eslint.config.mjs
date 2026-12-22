@@ -10,6 +10,8 @@ export default tseslint.config(
   {
     ignores: [
       "dist/**",
+      "portable/dist/**",
+      "portable/.cache/**",
       ".output/**",
       ".vercel/**",
       ".nitro/**",
