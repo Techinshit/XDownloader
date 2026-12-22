@@ -1,0 +1,55 @@
+X 미디어 다운로더
+
+■ 원클릭 실행 (Windows / macOS / Linux)
+- Windows: start-windows.bat 더블클릭
+- macOS: start-mac.command 더블클릭
+- Linux: start-linux.sh 더블클릭(파일 관리자에서 "실행" 선택) 또는 터미널에서 ./start-linux.sh
+  (실행 권한이 없으면: chmod +x start-linux.sh scripts/launch-unix.sh)
+
+- 처음 실행할 때 필요한 것이 없으면 먼저 동의를 묻고 자동으로 설치합니다. (인터넷 필요)
+  - Node.js 22 이상: macOS는 Homebrew(있으면) 또는 nodejs.org 공식 배포본(무결성 확인 후
+    ~/.local/share/xdl/node 에 설치), Windows는 winget, Linux는 공식 배포본을 자동 설치.
+    설치를 원하지 않으면 n을 입력하면 되고, 직접 설치 안내가 나옵니다.
+  - 앱 패키지(node_modules): npm install 자동 실행.
+  - Broadcast용 yt-dlp/ffmpeg: macOS Homebrew, Windows winget, Linux apt/dnf/pacman/zypper로
+    자동 설치. 설치를 건너뛰어도 일반 게시물 기능은 그대로 쓸 수 있습니다.
+  - 동의 없이 자동 설치하려면: npm start -- --yes (또는 -y)
+- 서버가 준비되면 기본 브라우저로 http://127.0.0.1:8080 을 자동으로 엽니다.
+- 실행 중에는 터미널 창을 닫지 마세요. 종료하려면 그 창에서 Ctrl+C를 누르거나 창을 닫습니다.
+- 이미 실행 중일 때 다시 실행하면 새 서버를 띄우지 않고 브라우저만 엽니다.
+- 포트 8080을 다른 프로그램이 쓰고 있으면 안내를 보여주고 종료됩니다.
+- macOS에서 "확인되지 않은 개발자" 경고가 나오면 start-mac.command를 우클릭 → 열기.
+- Linux 파일 관리자에서 더블클릭이 편집기로 열리면 터미널에서 ./start-linux.sh 를 실행하세요.
+
+■ 직접 실행
+1. Node.js 22 이상이 필요합니다.
+2. 이 폴더에서:
+   npm install
+   npm run dev
+   (또는 npm start — 첫 실행 시 동의를 묻고 패키지 자동 설치, 브라우저 열기까지 한 번에)
+3. 브라우저에서 http://127.0.0.1:8080 을 엽니다.
+
+■ 사용법
+- 게시물 링크를 넣고 찾기를 누른 뒤 저장(또는 모두 저장)합니다.
+  - "이미지를 WEBP로", "영상·움짤을 WEBM으로" 체크박스로 저장 형식을 고릅니다. (기본: 둘 다 켜짐)
+  - 체크를 끄면 원본(JPG/PNG/MP4) 그대로 저장됩니다.
+  - WEBM 변환은 브라우저(WASM)에서 처리되며 영상 길이에 따라 시간이 걸립니다.
+    변환에 실패하면 원본 MP4로 저장됩니다.
+- 성인·민감 글은 x.com 쿠키의 auth_token, ct0를 넣어야 합니다.
+  "성인·민감 게시물 쿠키"를 펼친 뒤 auth_token=…; ct0=… 를 붙여넣거나,
+  Get cookies.txt 등으로 내보낸 .txt/.json 파일을 선택하거나 쿠키 영역으로 끌어다 놓으세요.
+  (파일을 끌고 오면 패널이 자동으로 펼쳐지고, 선택한 텍스트를 끌어다 놓아도 됩니다.
+   브라우저 쿠키 DB 파일(.sqlite)은 지원하지 않습니다.)
+  그 값은 로그인 세션입니다. 남에게 보내지 마세요.
+- Broadcast(라이브·다시보기) 링크(x.com/i/broadcasts/…)를 넣으면 서버 대기열에 추가됩니다.
+  - 서버에 yt-dlp와 ffmpeg가 필요합니다.
+    macOS: brew install yt-dlp ffmpeg
+    Windows: winget install yt-dlp.yt-dlp Gyan.FFmpeg
+    Linux: 예) sudo apt install ffmpeg yt-dlp (배포판에 따라 패키지 이름이 다를 수 있음)
+    설치되어 있지 않으면 원클릭 실행 시 설치 동의를 묻고 자동으로 설치합니다.
+    거절하거나 자동 설치에 실패해도 일반 게시물 기능은 그대로 쓸 수 있습니다.
+  - 한 번에 하나씩 순서대로 받고, 진행률·속도·남은 시간이 표시됩니다. 취소·지우기 가능.
+  - 완료되면 "저장" 버튼으로 내려받습니다. 파일은 임시 폴더에 보관되고 2시간 뒤 자동 정리됩니다.
+  - "영상·움짤을 WEBM으로" 체크 시 서버 ffmpeg(VP9+Opus)로 변환하고, 실패하면 MP4로 제공합니다.
+  - 라이브 방송은 종료될 때까지 계속 받으며 취소하면 중단됩니다. 시작 전 방송은 시작 후 추가하세요.
+  - 대기열은 서버 메모리에 있어 서버를 재시작하면 초기화됩니다.
