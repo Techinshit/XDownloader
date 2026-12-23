@@ -31,7 +31,8 @@ mobile/
   android/               Capacitor 안드로이드 프로젝트 (빌드 산출물은 git 제외)
 
 ■ 요구 사항 (개발자용)
-- Node.js 22 이상, JDK 21, Android SDK (platform 37, build-tools 37.0.0)
+- Node.js 24 이상, JDK 21, Android SDK (platform 37, build-tools 37.0.0)
+  (Capacitor CLI 9가 Node 24 이상을 요구합니다)
 
   macOS 예시:
     brew install --cask android-commandlinetools
