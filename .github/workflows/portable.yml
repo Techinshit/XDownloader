@@ -129,6 +129,10 @@ jobs:
             gh release upload "$TAG" assets/*.zip assets/*.sha256 \
               --repo "$GITHUB_REPOSITORY" --clobber
           else
+            # The mobile workflow may create the same release at the same time;
+            # if create loses that race, upload to the release it made.
             gh release create "$TAG" assets/*.zip assets/*.sha256 \
-              --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
+              --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes ||
+              gh release upload "$TAG" assets/*.zip assets/*.sha256 \
+                --repo "$GITHUB_REPOSITORY" --clobber
           fi

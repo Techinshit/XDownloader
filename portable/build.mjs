@@ -10,7 +10,7 @@
  *     runtime/      Node.js runtime for the target platform
  *     bin/          yt-dlp, ffmpeg, ffprobe (broadcast features)
  *     licenses/     license texts for the bundled binaries
- *     launcher/     browser opener helper
+ *     launcher/     startup helper (port probe, browser opener, error reporting)
  *     XDownloader.command|sh|bat
  *     README.txt
  *
@@ -389,32 +389,38 @@ function writeLaunchers() {
   const launcherDir = join(stageDir, "launcher");
   mkdirSync(launcherDir, { recursive: true });
   copyFileSync(
-    join(PORTABLE_DIR, "launcher", "open-when-ready.mjs"),
-    join(launcherDir, "open-when-ready.mjs"),
+    join(PORTABLE_DIR, "launcher", "start.mjs"),
+    join(launcherDir, "start.mjs"),
   );
 
   const isWindows = targetKey.startsWith("win32");
   if (isWindows) {
+    // Keep the batch file tiny: start.mjs does the port probing, browser
+    // opening and error reporting. The .bat only launches it with the bundled
+    // runtime and keeps the window open (pause) so errors are readable.
     const bat = [
       "@echo off",
       "chcp 65001 >nul",
       "setlocal EnableExtensions",
+      "title XDownloader",
       'set "DIR=%~dp0"',
-      'cd /d "%DIR%"',
-      'if not defined HOST set "HOST=127.0.0.1"',
-      'if not defined PORT set "PORT=8080"',
+      'if not exist "%DIR%runtime\\node.exe" goto missing',
+      'if not exist "%DIR%app\\server\\index.mjs" goto missing',
       'set "PATH=%DIR%bin;%PATH%"',
-      'set "URL=http://%HOST%:%PORT%/"',
-      "",
-      "echo XDownloader를 시작합니다... (%URL%)",
-      "echo 종료하려면 이 창에서 Ctrl+C를 누르세요.",
-      "",
-      'start "" /b "%DIR%runtime\\node.exe" "%DIR%launcher\\open-when-ready.mjs" "%URL%"',
-      '"%DIR%runtime\\node.exe" "%DIR%app\\server\\index.mjs"',
-      "",
+      '"%DIR%runtime\\node.exe" "%DIR%launcher\\start.mjs"',
+      'set "CODE=%ERRORLEVEL%"',
       "echo.",
-      "echo 서버가 종료되었습니다.",
+      'if not "%CODE%"=="0" echo 종료 코드: %CODE%',
       "pause",
+      "exit /b %CODE%",
+      "",
+      ":missing",
+      "echo.",
+      "echo XDownloader 파일을 찾지 못했습니다.",
+      "echo ZIP 파일 안에서 바로 실행하지 말고, 먼저 압축을 풀어서 실행해 주세요.",
+      "echo.",
+      "pause",
+      "exit /b 1",
       "",
     ].join("\r\n");
     writeFileSync(join(stageDir, target.launcher), bat);
@@ -429,9 +435,6 @@ set -u
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 cd "$DIR" || exit 1
 
-HOST=\${HOST:-127.0.0.1}
-PORT=\${PORT:-8080}
-export HOST PORT
 PATH="$DIR/bin:$PATH"
 export PATH
 
@@ -443,19 +446,7 @@ if [ ! -x "$NODE" ]; then
   exit 1
 fi
 
-URL="http://$HOST:$PORT/"
-echo "XDownloader를 시작합니다... ($URL)"
-echo "종료하려면 이 창에서 Ctrl+C를 누르세요."
-echo
-
-"$NODE" "$DIR/launcher/open-when-ready.mjs" "$URL" >/dev/null 2>&1 &
-OPENER=$!
-
-"$NODE" "$DIR/app/server/index.mjs"
-STATUS=$?
-
-kill "$OPENER" 2>/dev/null || true
-exit $STATUS
+exec "$NODE" "$DIR/launcher/start.mjs"
 `;
   const launcherPath = join(stageDir, target.launcher);
   writeFileSync(launcherPath, sh);
@@ -477,6 +468,7 @@ function writeReadme() {
     "■ 실행 방법",
     runLine,
     "- 잠시 뒤 브라우저가 자동으로 열립니다. 안 열리면 직접 http://127.0.0.1:8080 을 여세요.",
+    "- 포트 8080이 다른 프로그램에서 사용 중이면 다음 빈 포트로 자동으로 시작합니다.",
     "- 서버를 끄려면 실행한 창에서 Ctrl+C를 누르거나 창을 닫으세요.",
     "",
     "■ 이 폴더에 들어 있는 것",

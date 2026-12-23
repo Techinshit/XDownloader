@@ -29,7 +29,7 @@ XDownloader 포터블 빌드
     runtime/      대상 OS용 Node.js 런타임
     bin/          yt-dlp, ffmpeg, ffprobe
     licenses/     동봉 바이너리 라이선스
-    launcher/     브라우저 자동 열기 도우미
+    launcher/     시작 도우미 (포트 확인, 브라우저 열기, 오류 안내)
     XDownloader.command|sh|bat
     README.txt    사용자용 안내
 
