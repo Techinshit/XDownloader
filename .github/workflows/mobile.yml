@@ -37,10 +37,11 @@ jobs:
     name: Build Android APK
     runs-on: ubuntu-latest
     steps:
+      # Always build the workflow's own commit (dispatch: main; auto-tag: the
+      # tagged commit), so an older tag can still get an APK built from the
+      # current mobile/ sources when dispatched by hand.
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
