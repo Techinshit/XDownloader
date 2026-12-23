@@ -73,7 +73,7 @@ jobs:
 
       - name: Build web bundle and sync Android project
         working-directory: mobile
-        run: npx cap sync android
+        run: npm run sync
 
       - name: Assemble debug APK
         working-directory: mobile/android
