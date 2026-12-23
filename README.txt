@@ -56,6 +56,13 @@ X 미디어 다운로더
   XDownloader.bat(Windows)만 실행하면 됩니다. npm·Node 설치가 필요 없습니다.
 - 자세한 옵션은 portable/README.txt 를 참고하세요.
 
+■ 모바일 앱 (Android)
+- 같은 기능을 안드로이드 앱으로도 쓸 수 있습니다. 소스와 빌드 방법은 mobile/ 폴더를 참고하세요.
+- 앱은 Capacitor WebView 기반이며, 사진·영상·움짤을 갤러리의 "XDownloader" 앨범에 저장합니다.
+- 민감 게시물 쿠키와 WEBP/WEBM 변환을 지원하고, Broadcast는 모바일에서 제외됩니다.
+- 빌드: Actions → Android APK build (또는 mobile 폴더에서 npm run android:debug)
+- 결과물: 릴리즈에 첨부되는 XDownloader-<버전>-android.apk
+
 ■ 사용법
 - 게시물 링크를 넣고 찾기를 누른 뒤 저장(또는 모두 저장)합니다.
   - "이미지를 WEBP로", "영상·움짤을 WEBM으로" 체크박스로 저장 형식을 고릅니다. (기본: 둘 다 켜짐)
