@@ -208,7 +208,7 @@ export function tweetFromGraphql(payload: unknown, tweetId: string): TweetCard {
   collectMediaRecords(payload, records);
 
   const exact = records.find((item) => item.id_str === tweetId || item.rest_id === tweetId);
-  let media = exact ? extractMediaFromRecord(exact, tweetId) : [];
+  const media = exact ? extractMediaFromRecord(exact, tweetId) : [];
 
   if (media.length === 0) {
     const seen = new Set<string>();

@@ -9,13 +9,29 @@
  * only opens the browser.
  */
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { constants as osConstants } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import { isMainModule, projectRoot } from "./with-app-env.mjs";
+import { fileURLToPath } from "node:url";
+
+/** The workspace root (this file lives in `<root>/scripts/`). */
+function projectRoot() {
+  return dirname(dirname(fileURLToPath(import.meta.url)));
+}
+
+/** Whether `moduleUrl` is the script node was asked to run (symlink-safe). */
+function isMainModule(moduleUrl) {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === fileURLToPath(moduleUrl);
+  } catch {
+    return false;
+  }
+}
 
 export const APP_PORT = 8080;
 export const APP_URL = `http://127.0.0.1:${APP_PORT}/`;

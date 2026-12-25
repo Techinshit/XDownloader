@@ -74,6 +74,13 @@ mobile/
 - 현재는 debug 서명 APK입니다. 스토어 배포를 하려면 release 서명 키(keystore)를
   GitHub Secrets에 넣고 signingConfig를 추가해야 합니다.
 
+■ 라이선스
+- XDownloader 자체 코드: PolyForm Noncommercial License 1.0.0 (저장소 루트 LICENSE.txt)
+  비상업적 용도로만 사용·수정·배포할 수 있습니다.
+- 앱 하단 "라이선스"에서 전문을 볼 수 있으며, 라이선스 전문이 앱 번들에 포함됩니다.
+- Required Notice: Copyright 2026 Techinshit (https://github.com/Techinshit)
+- FFmpeg.wasm, Capacitor 등 제3자 구성 요소는 각자의 라이선스를 따릅니다.
+
 ■ 참고
 - 게시물 조회에 X 웹 클라이언트 공개 bearer 토큰을 사용합니다. 데스크톱 앱과 동일하며
   빌드 시 VITE_X_BEARER_TOKEN 환경변수로 바꿀 수 있습니다.

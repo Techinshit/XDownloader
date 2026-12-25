@@ -3,7 +3,6 @@ import { useServerFn } from "@tanstack/react-start";
 import { Download, ImageIcon, Link2, LoaderCircle, Film, Radio, Trash2, X } from "lucide-react";
 import { useEffect, useState, type DragEvent } from "react";
 import { fetchMedia, imageToWebp, mediaToWebm, saveBlob } from "@/lib/convert";
-import { previewPathPrefix } from "@/lib/preview-path-prefix";
 import { resolveTweet } from "@/lib/resolve-tweet";
 import { broadcastIdFromUrl, type MediaItem, type TweetCard } from "@/lib/tweet";
 import type { BroadcastJob } from "@/lib/broadcast-types";
@@ -26,9 +25,7 @@ function dragHasFiles(event: DragEvent<HTMLElement>) {
 }
 
 function queueUrl(suffix = "") {
-  const prefix =
-    typeof location === "undefined" ? "" : (previewPathPrefix(location.hostname, location.pathname) ?? "");
-  return `${prefix}/api/broadcast${suffix}`;
+  return `/api/broadcast${suffix}`;
 }
 
 function formatBytes(bytes: number | null) {
@@ -780,6 +777,21 @@ function Home() {
           </p>
         </section>
       ) : null}
+
+      <footer className="mt-12 border-t border-line pt-4 text-center text-xs leading-relaxed text-muted">
+        XDownloader는{" "}
+        <a
+          href="https://github.com/Techinshit/XDownloader/blob/main/LICENSE.txt"
+          target="_blank"
+          rel="noreferrer"
+          className="underline underline-offset-2"
+        >
+          PolyForm Noncommercial License 1.0.0
+        </a>
+        에 따라 비상업적 용도로만 제공됩니다.
+        <br />
+        Required Notice: Copyright 2026 Techinshit (https://github.com/Techinshit)
+      </footer>
     </main>
   );
 }

@@ -63,6 +63,13 @@ X 미디어 다운로더
 - 빌드: Actions → Android APK build (또는 mobile 폴더에서 npm run android:debug)
 - 결과물: 릴리즈에 첨부되는 XDownloader-<버전>-android.apk
 
+■ 라이선스
+- XDownloader 자체 코드: PolyForm Noncommercial License 1.0.0 (LICENSE.txt)
+  비상업적 용도로만 사용·수정·배포할 수 있습니다. 상업적 이용은 허용되지 않습니다.
+- 번들로 함께 배포되는 Node.js, yt-dlp, ffmpeg, 오픈소스 패키지 등은 각자의
+  라이선스를 따르며, 포터블 빌드의 licenses/ 폴더에 관련 고지를 포함합니다.
+- Required Notice: Copyright 2026 Techinshit (https://github.com/Techinshit)
+
 ■ 사용법
 - 게시물 링크를 넣고 찾기를 누른 뒤 저장(또는 모두 저장)합니다.
   - "이미지를 WEBP로", "영상·움짤을 WEBM으로" 체크박스로 저장 형식을 고릅니다. (기본: 둘 다 켜짐)

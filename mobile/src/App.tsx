@@ -1,6 +1,7 @@
 import { Clipboard } from "@capacitor/clipboard";
 import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import licenseText from "../../LICENSE.txt?raw";
 import { resolveTweet } from "./lib/resolve";
 import { saveMedia, type SaveStage } from "./lib/save";
 import type { MediaItem, TweetCard } from "./lib/types";
@@ -133,12 +134,22 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [states, setStates] = useState<Record<string, ItemState>>({});
   const [savingAll, setSavingAll] = useState(false);
+  const [licenseOpen, setLicenseOpen] = useState(false);
   const cookieRef = useRef(cookie);
 
   useEffect(() => {
     cookieRef.current = cookie;
     writeStore(COOKIE_KEY, cookie.trim());
   }, [cookie]);
+
+  useEffect(() => {
+    if (!licenseOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setLicenseOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [licenseOpen]);
 
   useEffect(() => {
     writeStore(PREFS_KEY, JSON.stringify(prefs));
@@ -404,7 +415,36 @@ export default function App() {
         Broadcast(라이브·다시보기)는 모바일에서 지원하지 않습니다.
         <br />
         저장한 파일은 갤러리의 XDownloader 앨범에서 볼 수 있습니다.
+        <div className="footer-license">
+          <button type="button" className="license-link" onClick={() => setLicenseOpen(true)}>
+            라이선스
+          </button>
+          <span>PolyForm Noncommercial 1.0.0</span>
+        </div>
       </footer>
+
+      {licenseOpen ? (
+        <div className="modal" role="presentation" onClick={() => setLicenseOpen(false)}>
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label="XDownloader 라이선스"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <strong>PolyForm Noncommercial 1.0.0</strong>
+              <button type="button" className="ghost" onClick={() => setLicenseOpen(false)}>
+                닫기
+              </button>
+            </div>
+            <p className="hint">
+              Required Notice: Copyright 2026 Techinshit (https://github.com/Techinshit)
+            </p>
+            <pre className="license-text">{licenseText}</pre>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

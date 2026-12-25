@@ -1,4 +1,3 @@
-import { previewPathPrefix } from "@/lib/preview-path-prefix";
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { toBlobURL } from "@ffmpeg/util";
 
@@ -58,12 +57,11 @@ function loadFfmpeg(): Promise<FFmpeg> {
 }
 
 export async function fetchMedia(url: string, cookie?: string): Promise<Blob> {
-  const prefix = previewPathPrefix(location.hostname, location.pathname) ?? "";
   // Same-origin proxy first: video.twimg.com rejects browser fetches without
   // the x.com referer that the server route sends.
   let proxyError = "";
   try {
-    const proxyResponse = await fetch(`${prefix}/api/media`, {
+    const proxyResponse = await fetch("/api/media", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ url, cookie }),
