@@ -476,7 +476,7 @@ function writeReadme() {
     "- runtime/   : 이 OS에서 바로 쓰는 Node.js 런타임 (별도 설치 불필요)",
     "- bin/       : yt-dlp, ffmpeg, ffprobe (방송 다시보기 저장/변환용)",
     "- licenses/  : 함께 배포되는 프로그램의 라이선스",
-    "- LICENSE.txt: XDownloader 라이선스 (PolyForm Noncommercial 1.0.0)",
+    "- LICENSE: XDownloader 라이선스 (PolyForm Noncommercial 1.0.0)",
     "               Required Notice: Copyright 2026 Techinshit (https://github.com/Techinshit)",
     "",
     "■ 참고",
@@ -570,8 +570,8 @@ async function main() {
 
   writeLaunchers();
   step("라이선스 포함");
-  copyFileSync(join(ROOT, "LICENSE.txt"), join(stageDir, "LICENSE.txt"));
-  log("  ✓ LICENSE.txt (PolyForm Noncommercial 1.0.0)");
+  copyFileSync(join(ROOT, "LICENSE"), join(stageDir, "LICENSE"));
+  log("  ✓ LICENSE (PolyForm Noncommercial 1.0.0)");
   writeReadme();
 
   const zipPath = withZip ? zipStage() : null;

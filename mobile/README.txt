@@ -75,7 +75,7 @@ mobile/
   GitHub Secrets에 넣고 signingConfig를 추가해야 합니다.
 
 ■ 라이선스
-- XDownloader 자체 코드: PolyForm Noncommercial License 1.0.0 (저장소 루트 LICENSE.txt)
+- XDownloader 자체 코드: PolyForm Noncommercial License 1.0.0 (저장소 루트 LICENSE)
   비상업적 용도로만 사용·수정·배포할 수 있습니다.
 - 앱 하단 "라이선스"에서 전문을 볼 수 있으며, 라이선스 전문이 앱 번들에 포함됩니다.
 - Required Notice: Copyright 2026 Techinshit (https://github.com/Techinshit)

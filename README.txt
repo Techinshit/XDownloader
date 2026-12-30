@@ -64,7 +64,7 @@ X 미디어 다운로더
 - 결과물: 릴리즈에 첨부되는 XDownloader-<버전>-android.apk
 
 ■ 라이선스
-- XDownloader 자체 코드: PolyForm Noncommercial License 1.0.0 (LICENSE.txt)
+- XDownloader 자체 코드: PolyForm Noncommercial License 1.0.0 (LICENSE)
   비상업적 용도로만 사용·수정·배포할 수 있습니다. 상업적 이용은 허용되지 않습니다.
 - 번들로 함께 배포되는 Node.js, yt-dlp, ffmpeg, 오픈소스 패키지 등은 각자의
   라이선스를 따르며, 포터블 빌드의 licenses/ 폴더에 관련 고지를 포함합니다.

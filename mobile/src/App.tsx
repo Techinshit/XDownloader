@@ -1,7 +1,7 @@
 import { Clipboard } from "@capacitor/clipboard";
 import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import licenseText from "../../LICENSE.txt?raw";
+import licenseText from "../../LICENSE?raw";
 import { resolveTweet } from "./lib/resolve";
 import { saveMedia, type SaveStage } from "./lib/save";
 import type { MediaItem, TweetCard } from "./lib/types";

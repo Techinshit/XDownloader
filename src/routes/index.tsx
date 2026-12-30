@@ -781,7 +781,7 @@ function Home() {
       <footer className="mt-12 border-t border-line pt-4 text-center text-xs leading-relaxed text-muted">
         XDownloader는{" "}
         <a
-          href="https://github.com/Techinshit/XDownloader/blob/main/LICENSE.txt"
+          href="https://github.com/Techinshit/XDownloader/blob/main/LICENSE"
           target="_blank"
           rel="noreferrer"
           className="underline underline-offset-2"
