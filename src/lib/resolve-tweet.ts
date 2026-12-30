@@ -1,6 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import { fetchWithSession, readSession } from "@/lib/x-session";
-import { broadcastIdFromUrl, parseFxStatus, tweetIdFromUrl, type TweetCard } from "@/lib/tweet";
+import {
+  broadcastIdFromUrl,
+  originalPhotoUrl,
+  parseFxStatus,
+  tweetIdFromUrl,
+  type TweetCard,
+} from "@/lib/tweet";
 
 async function resolveTarget(input: string): Promise<{ kind: "status" | "broadcast"; id: string }> {
   const trimmed = input.trim();
@@ -77,7 +83,10 @@ async function fetchPublic(id: string): Promise<TweetCard> {
           .map((m, idx) => ({
             id: `${id}-${idx}`,
             kind: (m.type === "gif" ? "gif" : m.type === "video" ? "video" : "photo") as "photo" | "video" | "gif",
-            url: m.url!,
+            url:
+              m.type === "image" || m.type === "photo" || !m.type
+                ? originalPhotoUrl(m.url!)
+                : m.url!,
             thumb: m.thumbnail_url || (m.type === "image" || m.type === "photo" ? m.url! : ""),
             width: m.size?.width ?? 0,
             height: m.size?.height ?? 0,

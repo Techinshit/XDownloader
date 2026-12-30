@@ -43,6 +43,20 @@ type FxMedia = {
   formats?: FxFormat[];
 };
 
+/** Force X photo URLs to the original-resolution variant. */
+export function originalPhotoUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    if (url.hostname === "pbs.twimg.com" && url.pathname.startsWith("/media/")) {
+      url.searchParams.set("name", "orig");
+      return url.toString();
+    }
+  } catch {
+    // Keep the URL as-is if it cannot be parsed.
+  }
+  return raw;
+}
+
 function bestUrl(item: FxMedia): string {
   const formats = (item.formats ?? []).filter(
     (f) =>
@@ -85,7 +99,10 @@ function collectFxMediaFromStatus(status: Record<string, unknown>, baseId: strin
   const seen = new Set<string>();
   const items: MediaItem[] = [];
   list.forEach((item, index) => {
-    const url = item.type === "photo" || item.type === "image" ? (item.url ?? "") : bestUrl(item);
+    const url =
+      item.type === "photo" || item.type === "image"
+        ? originalPhotoUrl(item.url ?? "")
+        : bestUrl(item);
     if (!url || seen.has(url)) return;
     seen.add(url);
     const kind = kindOf(item.type);

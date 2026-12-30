@@ -28,6 +28,20 @@ type FxMedia = {
   formats?: FxFormat[];
 };
 
+/** Force X photo URLs to the original-resolution variant. */
+export function originalPhotoUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    if (url.hostname === "pbs.twimg.com" && url.pathname.startsWith("/media/")) {
+      url.searchParams.set("name", "orig");
+      return url.toString();
+    }
+  } catch {
+    // Keep the URL as-is if it cannot be parsed.
+  }
+  return raw;
+}
+
 function bestUrl(item: FxMedia): string {
   const formats = (item.formats ?? []).filter(
     (format) =>
@@ -73,7 +87,7 @@ function collectFxMedia(status: Record<string, unknown>, baseId: string): MediaI
   const items: MediaItem[] = [];
   list.forEach((item, index) => {
     const isPhoto = item.type === "photo" || item.type === "image";
-    const url = isPhoto ? (item.url ?? "") : bestUrl(item);
+    const url = isPhoto ? originalPhotoUrl(item.url ?? "") : bestUrl(item);
     if (!url || seen.has(url)) return;
     seen.add(url);
     const kind = kindOf(item.type);
@@ -131,7 +145,10 @@ export function parseVxStatus(payload: unknown, id: string): TweetCard {
     .map((media, index) => ({
       id: `${id}-${index}`,
       kind: kindOf(media.type),
-      url: media.url!,
+      url:
+        media.type === "image" || media.type === "photo" || !media.type
+          ? originalPhotoUrl(media.url!)
+          : media.url!,
       thumb: media.thumbnail_url || (media.type === "image" || media.type === "photo" ? media.url! : ""),
       width: media.size?.width ?? 0,
       height: media.size?.height ?? 0,
