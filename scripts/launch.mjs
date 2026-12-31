@@ -232,12 +232,18 @@ export function findExecutable(
   env = process.env,
 ) {
   const dirs = (env.PATH ?? env.Path ?? "").split(delimiter).filter(Boolean);
-  if (platform === "darwin") dirs.push("/opt/homebrew/bin", "/usr/local/bin");
-  else if (platform === "win32") {
+  // Only fall back to well-known system directories when using the real
+  // process environment; callers passing a custom env get an isolated lookup.
+  const realEnv = env === process.env;
+  if (platform === "darwin") {
+    if (realEnv) dirs.push("/opt/homebrew/bin", "/usr/local/bin");
+  } else if (platform === "win32") {
     const localAppData = env.LOCALAPPDATA ?? env.LocalAppData;
     if (localAppData)
       dirs.push(join(localAppData, "Microsoft", "WinGet", "Links"));
-  } else dirs.push("/usr/local/bin", "/usr/bin", "/bin");
+  } else if (realEnv) {
+    dirs.push("/usr/local/bin", "/usr/bin", "/bin");
+  }
 
   const extensions =
     platform === "win32"

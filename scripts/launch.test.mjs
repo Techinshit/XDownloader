@@ -112,7 +112,7 @@ test("asks consent and updates a git clone to the latest remote tag", async () =
   const publisher = join(base, "publisher");
   mkdirSync(origin, { recursive: true });
   mkdirSync(local, { recursive: true });
-  runGit(origin, ["init", "--bare"]);
+  runGit(origin, ["init", "--bare", "-b", "main"]);
   runGit(local, ["init", "-b", "main"]);
   runGit(local, ["config", "user.email", "test@example.com"]);
   runGit(local, ["config", "user.name", "Tester"]);
