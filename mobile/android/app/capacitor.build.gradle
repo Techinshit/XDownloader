@@ -9,6 +9,7 @@ android {
 
 dependencies {
     implementation project(':capacitor-community-media')
+    implementation project(':capacitor-app')
     implementation project(':capacitor-clipboard')
     implementation project(':capacitor-filesystem')
 

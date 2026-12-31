@@ -32,6 +32,7 @@ XDownloader 포터블 빌드
     launcher/     시작 도우미 (포트 확인, 브라우저 열기, 오류 안내)
     XDownloader.command|sh|bat
     LICENSE       XDownloader 라이선스 (PolyForm Noncommercial 1.0.0)
+    THIRD_PARTY_NOTICES.txt  오픈소스 패키지 고지
     README.txt    사용자용 안내
 
 ■ 동작 방식

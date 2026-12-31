@@ -1,6 +1,6 @@
 {
   "name": "xdownloader",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "private": true,
   "sideEffects": false,
   "type": "module",
@@ -46,5 +46,6 @@
     "globals": "^15.15.0",
     "prettier": "^3.4.0",
     "typescript-eslint": "^8.56.1"
-  }
+  },
+  "license": "SEE LICENSE IN LICENSE"
 }

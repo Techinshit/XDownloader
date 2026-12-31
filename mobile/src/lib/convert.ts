@@ -6,6 +6,17 @@ const CORE_BASE = `${import.meta.env.BASE_URL}ffmpeg`;
 let ffmpegPromise: Promise<FFmpeg> | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 
+export function abortedError(): DOMException {
+  return new DOMException("작업이 취소되었습니다.", "AbortError");
+}
+
+export function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === "AbortError") ||
+    (error instanceof Error && error.name === "AbortError")
+  );
+}
+
 function dispose(ffmpeg: FFmpeg) {
   try {
     ffmpeg.terminate();
@@ -44,8 +55,13 @@ function loadFfmpeg(): Promise<FFmpeg> {
 }
 
 /** PNG/JPG → WEBP through the platform encoder (fast, no wasm). */
-export async function imageToWebp(src: Blob): Promise<Blob> {
+export async function imageToWebp(src: Blob, signal?: AbortSignal): Promise<Blob> {
+  if (signal?.aborted) throw abortedError();
   const bitmap = await createImageBitmap(src);
+  if (signal?.aborted) {
+    bitmap.close();
+    throw abortedError();
+  }
   const canvas = document.createElement("canvas");
   canvas.width = bitmap.width;
   canvas.height = bitmap.height;
@@ -59,6 +75,7 @@ export async function imageToWebp(src: Blob): Promise<Blob> {
   const output = await new Promise<Blob | null>((resolve) => {
     canvas.toBlob((value) => resolve(value), "image/webp", 0.9);
   });
+  if (signal?.aborted) throw abortedError();
   if (!output) throw new Error("이 기기에서는 WEBP 저장을 지원하지 않습니다.");
   return output;
 }
@@ -103,27 +120,45 @@ const WEBM_ATTEMPTS: string[][] = [
   ],
 ];
 
-export function mediaToWebm(src: Blob, onProgress: (ratio: number) => void): Promise<Blob> {
+export function mediaToWebm(
+  src: Blob,
+  onProgress: (ratio: number) => void,
+  signal?: AbortSignal,
+): Promise<Blob> {
   return runExclusive(async () => {
+    if (signal?.aborted) throw abortedError();
     const bytes = new Uint8Array(await src.arrayBuffer());
     let lastError: unknown = null;
 
     for (const args of WEBM_ATTEMPTS) {
+      if (signal?.aborted) throw abortedError();
       let ffmpeg: FFmpeg | null = null;
       let broken = false;
-      const handler = ({ progress }: { progress: number }) => onProgress(progress);
+      let aborted = false;
+      const handler = ({ progress }: { progress: number }) => {
+        if (!aborted) onProgress(progress);
+      };
+      const onAbort = () => {
+        aborted = true;
+        broken = true;
+        if (ffmpeg) dispose(ffmpeg);
+      };
       try {
         ffmpeg = await loadFfmpeg();
+        if (signal?.aborted) throw abortedError();
         ffmpeg.on("progress", handler);
         await ffmpeg.writeFile("in.mp4", bytes);
+        if (signal?.aborted) throw abortedError();
+        signal?.addEventListener("abort", onAbort, { once: true });
         const code = await ffmpeg.exec(args);
+        if (aborted || signal?.aborted) throw abortedError();
         if (code !== 0) {
           lastError = new Error(`FFmpeg 종료 코드 ${code}`);
           continue;
         }
         const data = await ffmpeg.readFile("out.webm");
-        const output =
-          data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
+        if (aborted || signal?.aborted) throw abortedError();
+        const output = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
         if (output.byteLength === 0) {
           lastError = new Error("빈 WEBM 파일이 만들어졌습니다.");
           continue;
@@ -132,10 +167,16 @@ export function mediaToWebm(src: Blob, onProgress: (ratio: number) => void): Pro
         copy.set(output);
         return new Blob([copy], { type: "video/webm" });
       } catch (error) {
+        if (aborted || signal?.aborted || isAbortError(error)) {
+          broken = true;
+          reset();
+          throw abortedError();
+        }
         lastError = error;
         broken = true;
         reset();
       } finally {
+        signal?.removeEventListener("abort", onAbort);
         if (ffmpeg && !broken) {
           ffmpeg.off("progress", handler);
           await ffmpeg.deleteFile("in.mp4").catch(() => {});
@@ -144,6 +185,7 @@ export function mediaToWebm(src: Blob, onProgress: (ratio: number) => void): Pro
       }
     }
 
+    if (signal?.aborted) throw abortedError();
     throw lastError instanceof Error ? lastError : new Error("WEBM 변환에 실패했습니다.");
   });
 }

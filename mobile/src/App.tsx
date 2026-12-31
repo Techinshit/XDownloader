@@ -2,8 +2,12 @@ import { Clipboard } from "@capacitor/clipboard";
 import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import licenseText from "../../LICENSE?raw";
+import thirdPartyNotices from "../../THIRD_PARTY_NOTICES.txt?raw";
+import { abortedError, isAbortError } from "./lib/convert";
+import { parseLinks } from "./lib/links";
 import { resolveTweet } from "./lib/resolve";
 import { saveMedia, type SaveStage } from "./lib/save";
+import { consumeSharedText, onAppActive } from "./lib/share";
 import type { MediaItem, TweetCard } from "./lib/types";
 
 const COOKIE_KEY = "xdl-mobile-cookie";
@@ -73,6 +77,10 @@ function kindLabel(item: MediaItem): string {
   return "영상";
 }
 
+function itemKey(tweetId: string, itemId: string): string {
+  return `${tweetId}:${itemId}`;
+}
+
 function stageNote(stage: SaveStage, ratio: number): string {
   const percent = Math.round(Math.min(1, Math.max(0, ratio)) * 100);
   if (stage === "download") return percent > 0 ? `받는 중 ${percent}%` : "받는 중";
@@ -124,18 +132,44 @@ function IconCheck() {
   );
 }
 
+function IconX() {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}
+
+function IconShare() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="18" cy="5" r="2.5" />
+      <circle cx="6" cy="12" r="2.5" />
+      <circle cx="18" cy="19" r="2.5" />
+      <path d="m8.2 10.8 7.6-4.5M8.2 13.2l7.6 4.5" />
+    </svg>
+  );
+}
+
 export default function App() {
   const [link, setLink] = useState("");
   const [cookie, setCookie] = useState(() => readStore(COOKIE_KEY));
   const [prefs, setPrefs] = useState<Prefs>(readPrefs);
   const [history, setHistory] = useState<string[]>(readHistory);
-  const [card, setCard] = useState<TweetCard | null>(null);
+  const [cards, setCards] = useState<TweetCard[]>([]);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [states, setStates] = useState<Record<string, ItemState>>({});
-  const [savingAll, setSavingAll] = useState(false);
-  const [licenseOpen, setLicenseOpen] = useState(false);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [notice, setNotice] = useState<"project" | "third-party" | null>(null);
+  const [sharedText, setSharedText] = useState("");
   const cookieRef = useRef(cookie);
+  const statesRef = useRef<Record<string, ItemState>>({});
+  const controllers = useRef<Record<string, AbortController>>({});
+  const busyRef = useRef(false);
+  const savingRef = useRef(false);
+  const saveRunRef = useRef(0);
 
   useEffect(() => {
     cookieRef.current = cookie;
@@ -143,13 +177,13 @@ export default function App() {
   }, [cookie]);
 
   useEffect(() => {
-    if (!licenseOpen) return;
+    if (!notice) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setLicenseOpen(false);
+      if (event.key === "Escape") setNotice(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [licenseOpen]);
+  }, [notice]);
 
   useEffect(() => {
     writeStore(PREFS_KEY, JSON.stringify(prefs));
@@ -159,57 +193,153 @@ export default function App() {
     writeStore(HISTORY_KEY, JSON.stringify(history));
   }, [history]);
 
-  const updateItem = useCallback((id: string, patch: Partial<ItemState>) => {
-    setStates((previous) => ({ ...previous, [id]: { ...(previous[id] ?? IDLE), ...patch } }));
+  useEffect(() => {
+    return () => {
+      for (const controller of Object.values(controllers.current)) controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const checkShared = async () => {
+      const text = await consumeSharedText();
+      if (alive && text) setSharedText(text);
+    };
+    void checkShared();
+    const off = onAppActive(() => {
+      void checkShared();
+    });
+    return () => {
+      alive = false;
+      off();
+    };
+  }, []);
+
+  const updateItem = useCallback((key: string, patch: Partial<ItemState>) => {
+    setStates((previous) => {
+      const next = { ...previous, [key]: { ...(previous[key] ?? IDLE), ...patch } };
+      statesRef.current = next;
+      return next;
+    });
   }, []);
 
   const load = useCallback(async (raw: string) => {
-    const target = raw.trim();
-    if (!target || busy) return;
+    const links = parseLinks(raw);
+    if (links.length === 0) {
+      setError("X 게시물 링크를 찾지 못했습니다. 링크를 확인해 주세요.");
+      return;
+    }
+    if (busyRef.current) return;
+
+    for (const controller of Object.values(controllers.current)) controller.abort();
+    controllers.current = {};
+    saveRunRef.current += 1;
+    savingRef.current = false;
+    setSavingKey(null);
+
+    busyRef.current = true;
     setBusy(true);
     setError(null);
-    setCard(null);
+    setCards([]);
     setStates({});
+    statesRef.current = {};
+    const found: TweetCard[] = [];
+    const failures: string[] = [];
     try {
-      const result = await resolveTweet(target, cookieRef.current);
-      setCard(result);
-      setHistory((previous) => [target, ...previous.filter((item) => item !== target)].slice(0, HISTORY_LIMIT));
-    } catch (caught) {
-      setError(errorMessage(caught));
+      for (let index = 0; index < links.length; index += 1) {
+        const target = links[index]!;
+        setProgress(links.length > 1 ? `${index + 1}/${links.length} 확인 중` : null);
+        try {
+          const result = await resolveTweet(target, cookieRef.current);
+          if (!found.some((card) => card.id === result.id)) found.push(result);
+          setCards([...found]);
+          setHistory((previous) => [target, ...previous.filter((item) => item !== target)].slice(0, HISTORY_LIMIT));
+        } catch (caught) {
+          failures.push(`${target}: ${errorMessage(caught)}`);
+        }
+      }
+      if (failures.length > 0) setError(failures.join("\n"));
     } finally {
+      busyRef.current = false;
       setBusy(false);
+      setProgress(null);
     }
-  }, [busy]);
+  }, []);
+
+  useEffect(() => {
+    if (!sharedText || busy) return;
+    const text = sharedText;
+    setSharedText("");
+    setLink(text);
+    void load(text);
+  }, [busy, load, sharedText]);
 
   const save = useCallback(
-    async (item: MediaItem) => {
-      updateItem(item.id, { status: "busy", stage: "download", ratio: 0, note: "받는 중" });
+    async (item: MediaItem, tweetId: string) => {
+      const key = itemKey(tweetId, item.id);
+      if (controllers.current[key]) return;
+      const controller = new AbortController();
+      controllers.current[key] = controller;
+      const { signal } = controller;
+      updateItem(key, { status: "busy", stage: "download", ratio: 0, note: "받는 중" });
       try {
-        await saveMedia(item, { webp: prefs.webp, webm: prefs.webm }, (stage, ratio) => {
-          updateItem(item.id, { status: "busy", stage, ratio, note: stageNote(stage, ratio) });
-        });
-        updateItem(item.id, { status: "done", stage: null, ratio: 1, note: "갤러리에 저장됨" });
+        await saveMedia(
+          item,
+          { webp: prefs.webp, webm: prefs.webm, signal },
+          (stage, ratio) => {
+            if (signal.aborted) return;
+            updateItem(key, { status: "busy", stage, ratio, note: stageNote(stage, ratio) });
+          },
+        );
+        if (signal.aborted) throw abortedError();
+        updateItem(key, { status: "done", stage: null, ratio: 1, note: "갤러리에 저장됨" });
       } catch (caught) {
-        updateItem(item.id, { status: "error", stage: null, ratio: 0, note: errorMessage(caught) });
+        if (signal.aborted || isAbortError(caught)) {
+          updateItem(key, { status: "idle", stage: null, ratio: 0, note: "취소됨" });
+        } else {
+          updateItem(key, { status: "error", stage: null, ratio: 0, note: errorMessage(caught) });
+        }
+      } finally {
+        if (controllers.current[key] === controller) delete controllers.current[key];
       }
     },
     [prefs.webp, prefs.webm, updateItem],
   );
 
-  const pending = useMemo(
-    () => (card ? card.items.filter((item) => states[item.id]?.status !== "done") : []),
-    [card, states],
+  const cancel = useCallback(
+    (tweetId: string, itemId: string) => {
+      const key = itemKey(tweetId, itemId);
+      const controller = controllers.current[key];
+      if (!controller) return;
+      controller.abort();
+      updateItem(key, { status: "busy", stage: null, ratio: 0, note: "취소 중…" });
+    },
+    [updateItem],
   );
 
-  const saveAll = useCallback(async () => {
-    if (savingAll || pending.length === 0) return;
-    setSavingAll(true);
-    try {
-      for (const item of pending) await save(item);
-    } finally {
-      setSavingAll(false);
-    }
-  }, [pending, save, savingAll]);
+  const saveAll = useCallback(
+    async (card: TweetCard) => {
+      if (savingRef.current) return;
+      savingRef.current = true;
+      const run = ++saveRunRef.current;
+      setSavingKey(card.id);
+      try {
+        for (const item of card.items) {
+          if (saveRunRef.current !== run) break;
+          const key = itemKey(card.id, item.id);
+          const status = statesRef.current[key]?.status;
+          if (status === "done" || status === "busy") continue;
+          await save(item, card.id);
+        }
+      } finally {
+        if (saveRunRef.current === run) {
+          savingRef.current = false;
+          setSavingKey(null);
+        }
+      }
+    },
+    [save],
+  );
 
   async function paste() {
     try {
@@ -225,12 +355,26 @@ export default function App() {
     }
   }
 
+  const cardSummaries = useMemo(
+    () =>
+      cards.map((card) => {
+        const pending = card.items.filter(
+          (item) => states[itemKey(card.id, item.id)]?.status !== "done",
+        ).length;
+        return { pending };
+      }),
+    [cards, states],
+  );
+
   return (
     <div className="app">
       <header className="header">
         <p className="eyebrow">XDownloader</p>
         <h1>사진·영상 저장</h1>
-        <p className="sub">공개 글은 그대로, 민감 글은 쿠키를 넣으면 됩니다. 저장은 XDownloader 앨범에 들어갑니다.</p>
+        <p className="sub">
+          공개 글은 그대로, 민감 글은 쿠키를 넣으면 됩니다. X 앱에서 공유하거나 여러 링크를 한 번에
+          넣을 수 있고, 저장은 XDownloader 앨범에 들어갑니다.
+        </p>
       </header>
 
       <section className="card">
@@ -242,13 +386,13 @@ export default function App() {
         >
           <label className="field">
             <IconLink />
-            <input
-              type="url"
+            <textarea
               inputMode="url"
+              rows={link.includes("\n") ? 3 : 1}
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
-              placeholder="x.com/…/status/…"
+              placeholder="x.com/…/status/… (여러 링크는 줄바꿈)"
               value={link}
               onChange={(event) => setLink(event.target.value)}
               aria-label="X 게시물 링크"
@@ -260,7 +404,7 @@ export default function App() {
 
           <button type="submit" className="primary" disabled={busy || !link.trim()}>
             {busy ? <IconLoader /> : <IconLink />}
-            {busy ? "게시물 확인 중" : "미디어 찾기"}
+            {busy ? progress ?? "게시물 확인 중" : "미디어 찾기"}
           </button>
         </form>
 
@@ -305,7 +449,7 @@ export default function App() {
           />
           {cookie.trim() ? (
             <button type="button" className="ghost" style={{ marginTop: 8 }} onClick={() => setCookie("")}>
-              쿠키 지우기
+              저장된 쿠키 삭제
             </button>
           ) : null}
         </details>
@@ -317,71 +461,84 @@ export default function App() {
         </p>
       ) : null}
 
-      {card ? (
-        <section className="card tweet" aria-label="게시물">
-          <div className="author">
-            {card.avatar ? <img src={card.avatar} alt="" loading="lazy" /> : null}
-            <div className="who">
-              <div className="name">{card.authorName || "작성자"}</div>
-              <div className="handle">{card.authorHandle ? `@${card.authorHandle}` : ""}</div>
+      {cards.map((card, index) => {
+        const pending = cardSummaries[index]?.pending ?? 0;
+        const cardSaving = savingKey === card.id;
+        return (
+          <section key={card.id} className="card tweet" aria-label="게시물">
+            <div className="author">
+              {card.avatar ? <img src={card.avatar} alt="" loading="lazy" /> : null}
+              <div className="who">
+                <div className="name">{card.authorName || "작성자"}</div>
+                <div className="handle">{card.authorHandle ? `@${card.authorHandle}` : ""}</div>
+              </div>
             </div>
-          </div>
 
-          {card.text ? <p className="text">{card.text}</p> : null}
+            {card.text ? <p className="text">{card.text}</p> : null}
 
-          <div className="row between">
-            <p className="section-title" style={{ margin: 0 }}>
-              미디어 {card.items.length}개
-            </p>
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => void saveAll()}
-              disabled={savingAll || pending.length === 0}
-            >
-              {savingAll ? <IconLoader /> : <IconDownload />}
-              {pending.length === 0 ? "모두 저장됨" : "모두 저장"}
-            </button>
-          </div>
+            <div className="row between">
+              <p className="section-title" style={{ margin: 0 }}>
+                미디어 {card.items.length}개
+              </p>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => void saveAll(card)}
+                disabled={savingKey !== null || pending === 0}
+              >
+                {cardSaving ? <IconLoader /> : <IconDownload />}
+                {pending === 0 ? "모두 저장됨" : cardSaving ? "저장 중…" : "모두 저장"}
+              </button>
+            </div>
 
-          <div className="media-grid">
-            {card.items.map((item) => {
-              const state = states[item.id] ?? IDLE;
-              const label =
-                state.status === "done"
-                  ? "저장됨"
-                  : state.status === "error"
-                    ? "다시 시도"
-                    : state.status === "busy"
-                      ? "저장 중"
-                      : "저장";
-              return (
-                <div className="media" key={item.id}>
-                  <div className="thumb">
-                    {item.thumb ? <img src={item.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" /> : null}
-                    <span className="kind">{kindLabel(item)}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className={`save${state.status === "done" ? " done" : ""}${state.status === "error" ? " error" : ""}`}
-                    onClick={() => void save(item)}
-                    disabled={state.status === "busy" || savingAll}
-                  >
-                    {state.status === "done" ? <IconCheck /> : state.status === "busy" ? <IconLoader /> : <IconDownload />}
-                    {label}
-                  </button>
-                  {state.status === "busy" ? (
-                    <div className="bar" aria-hidden="true">
-                      <span style={{ width: `${Math.round(Math.min(1, Math.max(0, state.ratio)) * 100)}%` }} />
+            <div className="media-grid">
+              {card.items.map((item) => {
+                const key = itemKey(card.id, item.id);
+                const state = states[key] ?? IDLE;
+                const label =
+                  state.status === "done"
+                    ? "저장됨"
+                    : state.status === "error"
+                      ? "다시 시도"
+                      : state.status === "busy"
+                        ? "저장 중"
+                        : "저장";
+                const blocked = savingKey !== null && !cardSaving;
+                return (
+                  <div className="media" key={item.id}>
+                    <div className="thumb">
+                      {item.thumb ? <img src={item.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" /> : null}
+                      <span className="kind">{kindLabel(item)}</span>
                     </div>
-                  ) : null}
-                  <p className="item-note">{state.note}</p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
+                    {state.status === "busy" ? (
+                      <button type="button" className="save cancel" onClick={() => cancel(card.id, item.id)}>
+                        <IconX />
+                        취소
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`save${state.status === "done" ? " done" : ""}${state.status === "error" ? " error" : ""}`}
+                        onClick={() => void save(item, card.id)}
+                        disabled={blocked}
+                      >
+                        {state.status === "done" ? <IconCheck /> : <IconDownload />}
+                        {label}
+                      </button>
+                    )}
+                    {state.status === "busy" ? (
+                      <div className="bar" aria-hidden="true">
+                        <span style={{ width: `${Math.round(Math.min(1, Math.max(0, state.ratio)) * 100)}%` }} />
+                      </div>
+                    ) : null}
+                    <p className="item-note">{state.note}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
 
       {history.length > 0 ? (
         <section className="card">
@@ -412,36 +569,49 @@ export default function App() {
       ) : null}
 
       <footer className="footer">
+        <span className="share-hint">
+          <IconShare /> X 앱에서 공유 → XDownloader를 선택하면 링크가 바로 열립니다.
+        </span>
         Broadcast(라이브·다시보기)는 모바일에서 지원하지 않습니다.
         <br />
         저장한 파일은 갤러리의 XDownloader 앨범에서 볼 수 있습니다.
         <div className="footer-license">
-          <button type="button" className="license-link" onClick={() => setLicenseOpen(true)}>
+          <button type="button" className="license-link" onClick={() => setNotice("project")}>
             라이선스
           </button>
           <span>PolyForm Noncommercial 1.0.0</span>
+          <span aria-hidden="true">·</span>
+          <button type="button" className="license-link" onClick={() => setNotice("third-party")}>
+            제3자 고지
+          </button>
         </div>
       </footer>
 
-      {licenseOpen ? (
-        <div className="modal" role="presentation" onClick={() => setLicenseOpen(false)}>
+      {notice ? (
+        <div className="modal" role="presentation" onClick={() => setNotice(null)}>
           <div
             className="modal-card"
             role="dialog"
             aria-modal="true"
-            aria-label="XDownloader 라이선스"
+            aria-label={notice === "project" ? "XDownloader 라이선스" : "제3자 라이선스 고지"}
             onClick={(event) => event.stopPropagation()}
           >
             <div className="modal-head">
-              <strong>PolyForm Noncommercial 1.0.0</strong>
-              <button type="button" className="ghost" onClick={() => setLicenseOpen(false)}>
+              <strong>{notice === "project" ? "PolyForm Noncommercial 1.0.0" : "제3자 라이선스 고지"}</strong>
+              <button type="button" className="ghost" onClick={() => setNotice(null)}>
                 닫기
               </button>
             </div>
-            <p className="hint">
-              Required Notice: Copyright 2026 Techinshit (https://github.com/Techinshit)
-            </p>
-            <pre className="license-text">{licenseText}</pre>
+            {notice === "project" ? (
+              <p className="hint">
+                Required Notice: Copyright 2026 Techinshit (https://github.com/Techinshit)
+              </p>
+            ) : (
+              <p className="hint">
+                이 앱에는 FFmpeg.wasm, Capacitor 등 오픈소스 구성 요소가 포함되어 있습니다.
+              </p>
+            )}
+            <pre className="license-text">{notice === "project" ? licenseText : thirdPartyNotices}</pre>
           </div>
         </div>
       ) : null}

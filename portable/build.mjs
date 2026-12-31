@@ -478,6 +478,7 @@ function writeReadme() {
     "- licenses/  : 함께 배포되는 프로그램의 라이선스",
     "- LICENSE: XDownloader 라이선스 (PolyForm Noncommercial 1.0.0)",
     "               Required Notice: Copyright 2026 Techinshit (https://github.com/Techinshit)",
+    "- THIRD_PARTY_NOTICES.txt: 오픈소스 패키지 고지",
     "",
     "■ 참고",
     "- npm install, Node.js 설치, Homebrew/winget 설치가 전혀 필요 없습니다.",
@@ -572,6 +573,11 @@ async function main() {
   step("라이선스 포함");
   copyFileSync(join(ROOT, "LICENSE"), join(stageDir, "LICENSE"));
   log("  ✓ LICENSE (PolyForm Noncommercial 1.0.0)");
+  copyFileSync(
+    join(ROOT, "THIRD_PARTY_NOTICES.txt"),
+    join(stageDir, "THIRD_PARTY_NOTICES.txt"),
+  );
+  log("  ✓ THIRD_PARTY_NOTICES.txt");
   writeReadme();
 
   const zipPath = withZip ? zipStage() : null;

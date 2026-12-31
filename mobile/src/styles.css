@@ -93,7 +93,7 @@ button {
 
 .field {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -102,7 +102,13 @@ button {
   min-height: 50px;
 }
 
-.field input {
+.field > svg {
+  flex-shrink: 0;
+  margin-top: 16px;
+}
+
+.field input,
+.field textarea {
   flex: 1;
   min-width: 0;
   border: 0;
@@ -111,16 +117,27 @@ button {
   outline: none;
 }
 
-.field input::placeholder {
+.field textarea {
+  padding: 13px 0;
+  line-height: 1.4;
+  resize: none;
+  field-sizing: content;
+  max-height: 160px;
+}
+
+.field input::placeholder,
+.field textarea::placeholder {
   color: var(--muted);
 }
 
 .icon-btn {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   width: 36px;
   height: 36px;
+  margin-top: 7px;
   border: 0;
   border-radius: 10px;
   background: transparent;
@@ -391,6 +408,12 @@ details.cookie textarea {
   background: #b91c1c;
 }
 
+.save.cancel {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
 .bar {
   height: 4px;
   overflow: hidden;
@@ -460,8 +483,19 @@ details.cookie textarea {
   text-align: center;
 }
 
+.share-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin-bottom: 4px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .footer-license {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 6px;

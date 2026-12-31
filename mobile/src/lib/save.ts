@@ -1,11 +1,17 @@
 import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Media } from "@capacitor-community/media";
-import { imageToWebp, mediaToWebm } from "./convert";
+import { abortedError, imageToWebp, isAbortError, mediaToWebm } from "./convert";
 import type { MediaItem } from "./types";
 
 export type SaveStage = "download" | "convert" | "gallery";
 export type SaveReporter = (stage: SaveStage, ratio: number) => void;
+
+export type SaveOptions = {
+  webp: boolean;
+  webm: boolean;
+  signal?: AbortSignal;
+};
 
 const FOLDER = "xdl";
 const ALBUM_NAME = "XDownloader";
@@ -13,6 +19,10 @@ const UA =
   "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
 let albumId: string | null = null;
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) throw abortedError();
+}
 
 function safeId(id: string): string {
   return id.replace(/[^\w.-]/g, "").slice(0, 48) || "media";
@@ -108,15 +118,18 @@ async function downloadToCache(
   item: MediaItem,
   fileName: string,
   report: SaveReporter,
+  signal?: AbortSignal,
 ): Promise<string> {
+  throwIfAborted(signal);
   await Filesystem.mkdir({
     path: FOLDER,
     directory: Directory.Cache,
     recursive: true,
   }).catch(() => {});
+  throwIfAborted(signal);
 
   const handle: PluginListenerHandle = await Filesystem.addListener("progress", (status) => {
-    if (status.url !== item.url) return;
+    if (status.url !== item.url || signal?.aborted) return;
     const total = status.contentLength ?? 0;
     if (total > 0) report("download", Math.min(1, status.bytes / total));
   });
@@ -130,6 +143,9 @@ async function downloadToCache(
       recursive: true,
       headers: { "user-agent": UA, referer: "https://x.com/" },
     });
+    // Filesystem.downloadFile cannot be interrupted while in flight, so honor
+    // a cancel request as soon as it returns.
+    throwIfAborted(signal);
     const { uri } = await Filesystem.getUri({
       path: `${FOLDER}/${fileName}`,
       directory: Directory.Cache,
@@ -146,25 +162,79 @@ async function cleanup(paths: string[]) {
   }
 }
 
-/** Browser fallback for `npm run dev` (no Capacitor plugins available). */
-async function saveInBrowser(item: MediaItem, report: SaveReporter): Promise<void> {
+async function downloadBlob(
+  url: string,
+  report: SaveReporter,
+  signal?: AbortSignal,
+): Promise<Blob> {
   report("download", 0);
-  const response = await fetch(item.url);
+  const response = await fetch(url, { signal });
   if (!response.ok) throw new Error(`파일을 받지 못했습니다 (${response.status})`);
-  const blob = await response.blob();
-  report("download", 1);
+  const total = Number(response.headers.get("content-length") ?? "");
+  if (!response.body) return response.blob();
 
-  let output = blob;
-  const ext = sourceExtension(item);
-  if (item.kind === "photo") {
-    report("convert", 0.5);
-    output = await imageToWebp(blob);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  try {
+    for (;;) {
+      throwIfAborted(signal);
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        loaded += value.byteLength;
+        if (Number.isFinite(total) && total > 0) report("download", Math.min(1, loaded / total));
+      }
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    if (signal?.aborted) throw abortedError();
+    throw error;
   }
-  const name = `${baseName(item)}.${item.kind === "photo" ? "webp" : ext}`;
+  throwIfAborted(signal);
+  const type = response.headers.get("content-type") ?? "application/octet-stream";
+  return new Blob(chunks as BlobPart[], { type });
+}
+
+/** Browser fallback for `npm run dev` (no Capacitor plugins available). */
+async function saveInBrowser(
+  item: MediaItem,
+  options: SaveOptions,
+  report: SaveReporter,
+): Promise<void> {
+  const { signal } = options;
+  const blob = await downloadBlob(item.url, report, signal);
+  report("download", 1);
+  throwIfAborted(signal);
+
+  const ext = sourceExtension(item);
+  let output = blob;
+  let fileName = `${baseName(item)}.${ext}`;
+
+  if (item.kind === "photo" && options.webp) {
+    report("convert", 0);
+    output = await imageToWebp(blob, signal);
+    fileName = `${baseName(item)}.webp`;
+    report("convert", 1);
+  } else if (item.kind !== "photo" && options.webm) {
+    report("convert", 0);
+    try {
+      output = await mediaToWebm(blob, (ratio) => report("convert", ratio), signal);
+      fileName = `${baseName(item)}.webm`;
+      report("convert", 1);
+    } catch (error) {
+      if (signal?.aborted || isAbortError(error)) throw abortedError();
+      // Keep the original when the browser cannot convert this file.
+    }
+  }
+
+  throwIfAborted(signal);
+  report("gallery", 0);
   const href = URL.createObjectURL(output);
   const anchor = document.createElement("a");
   anchor.href = href;
-  anchor.download = name;
+  anchor.download = fileName;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
@@ -178,11 +248,14 @@ async function saveInBrowser(item: MediaItem, report: SaveReporter): Promise<voi
  */
 export async function saveMedia(
   item: MediaItem,
-  options: { webp: boolean; webm: boolean },
+  options: SaveOptions,
   report: SaveReporter = () => {},
 ): Promise<void> {
+  const { signal } = options;
+  throwIfAborted(signal);
+
   if (!Capacitor.isNativePlatform()) {
-    await saveInBrowser(item, report);
+    await saveInBrowser(item, options, report);
     return;
   }
 
@@ -190,42 +263,48 @@ export async function saveMedia(
   const sourceName = `${baseName(item)}.${ext}`;
   const temporary: string[] = [`${FOLDER}/${sourceName}`];
 
-  report("download", 0);
-  const sourceUri = await downloadToCache(item, sourceName, report);
-  report("download", 1);
-
-  let saveUri = sourceUri;
-
-  const wantsConvert = item.kind === "photo" ? options.webp : options.webm;
-
-  if (wantsConvert) {
-    report("convert", 0);
-    const source = await readCacheBlob(`${FOLDER}/${sourceName}`, mimeFor(ext));
-    if (item.kind === "photo") {
-      const webp = await imageToWebp(source);
-      saveUri = await writeCacheBlob(`${FOLDER}/${baseName(item)}.webp`, webp);
-      temporary.push(`${FOLDER}/${baseName(item)}.webp`);
-    } else {
-      const webm = await mediaToWebm(source, (ratio) => report("convert", ratio));
-      saveUri = await writeCacheBlob(`${FOLDER}/${baseName(item)}.webm`, webm);
-      temporary.push(`${FOLDER}/${baseName(item)}.webm`);
-    }
-    report("convert", 1);
-  }
-
-  report("gallery", 0);
-  const album = await ensureAlbum();
-  const fileName = `${baseName(item)}-${Date.now().toString(36)}`;
-
   try {
+    report("download", 0);
+    const sourceUri = await downloadToCache(item, sourceName, report, signal);
+    report("download", 1);
+    throwIfAborted(signal);
+
+    let saveUri = sourceUri;
+    const wantsConvert = item.kind === "photo" ? options.webp : options.webm;
+
+    if (wantsConvert) {
+      report("convert", 0);
+      const source = await readCacheBlob(`${FOLDER}/${sourceName}`, mimeFor(ext));
+      throwIfAborted(signal);
+      if (item.kind === "photo") {
+        const targetPath = `${FOLDER}/${baseName(item)}.webp`;
+        temporary.push(targetPath);
+        const webp = await imageToWebp(source, signal);
+        throwIfAborted(signal);
+        saveUri = await writeCacheBlob(targetPath, webp);
+      } else {
+        const targetPath = `${FOLDER}/${baseName(item)}.webm`;
+        temporary.push(targetPath);
+        const webm = await mediaToWebm(source, (ratio) => report("convert", ratio), signal);
+        throwIfAborted(signal);
+        saveUri = await writeCacheBlob(targetPath, webm);
+      }
+      report("convert", 1);
+      throwIfAborted(signal);
+    }
+
+    report("gallery", 0);
+    const album = await ensureAlbum();
+    throwIfAborted(signal);
+    const fileName = `${baseName(item)}-${Date.now().toString(36)}`;
+
     if (item.kind === "photo") {
       await Media.savePhoto({ path: saveUri, albumIdentifier: album, fileName });
     } else {
       await Media.saveVideo({ path: saveUri, albumIdentifier: album, fileName });
     }
+    report("gallery", 1);
   } finally {
     await cleanup(temporary);
   }
-
-  report("gallery", 1);
 }

@@ -59,23 +59,30 @@ X 미디어 다운로더
 ■ 모바일 앱 (Android)
 - 같은 기능을 안드로이드 앱으로도 쓸 수 있습니다. 소스와 빌드 방법은 mobile/ 폴더를 참고하세요.
 - 앱은 Capacitor WebView 기반이며, 사진·영상·움짤을 갤러리의 "XDownloader" 앨범에 저장합니다.
-- 민감 게시물 쿠키와 WEBP/WEBM 변환을 지원하고, Broadcast는 모바일에서 제외됩니다.
+- X 앱에서 공유 → XDownloader로 링크를 바로 보내거나, 여러 링크를 한 번에 넣을 수 있습니다.
+- 민감 게시물 쿠키와 WEBP/WEBM 변환, 취소·재시도·제3자 라이선스 고지를 지원하고,
+  Broadcast는 모바일에서 제외됩니다.
 - 빌드: Actions → Android APK build (또는 mobile 폴더에서 npm run android:debug)
-- 결과물: 릴리즈에 첨부되는 XDownloader-<버전>-android.apk
+- 결과물: 릴리즈에 첨부되는 XDownloader-<버전>-android.apk (release keystore 서명)
 
 ■ 라이선스
 - XDownloader 자체 코드: PolyForm Noncommercial License 1.0.0 (LICENSE)
   비상업적 용도로만 사용·수정·배포할 수 있습니다. 상업적 이용은 허용되지 않습니다.
 - 번들로 함께 배포되는 Node.js, yt-dlp, ffmpeg, 오픈소스 패키지 등은 각자의
-  라이선스를 따르며, 포터블 빌드의 licenses/ 폴더에 관련 고지를 포함합니다.
+  라이선스를 따르며, 포터블 빌드의 licenses/ 폴더와 THIRD_PARTY_NOTICES.txt에
+  관련 고지를 포함합니다.
 - Required Notice: Copyright 2026 Techinshit (https://github.com/Techinshit)
 
 ■ 사용법
 - 게시물 링크를 넣고 찾기를 누른 뒤 저장(또는 모두 저장)합니다.
+  - 여러 링크를 줄바꿈으로 구분해 한 번에 조회할 수 있고, 클립보드 붙여넣기 버튼도 있습니다.
   - "이미지를 WEBP로", "영상·움짤을 WEBM으로" 체크박스로 저장 형식을 고릅니다. (기본: 둘 다 켜짐)
   - 체크를 끄면 원본(JPG/PNG/MP4) 그대로 저장됩니다.
   - WEBM 변환은 브라우저(WASM)에서 처리되며 영상 길이에 따라 시간이 걸립니다.
     변환에 실패하면 원본 MP4로 저장됩니다.
+  - 다운로드·변환 중 진행률이 표시되고, 취소·다시 시도할 수 있습니다.
+  - 파일 이름 형식(작성자/날짜/게시물 ID)을 고르고, 저장 폴더를 직접 선택할 수 있습니다.
+  - 쿠키 영역의 "저장된 쿠키 삭제" 버튼으로 브라우저에 저장된 쿠키를 지울 수 있습니다.
 - 성인·민감 글은 x.com 쿠키의 auth_token, ct0를 넣어야 합니다.
   "성인·민감 게시물 쿠키"를 펼친 뒤 auth_token=…; ct0=… 를 붙여넣거나,
   Get cookies.txt 등으로 내보낸 .txt/.json 파일을 선택하거나 쿠키 영역으로 끌어다 놓으세요.

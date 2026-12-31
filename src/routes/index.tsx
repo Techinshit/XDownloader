@@ -1,8 +1,28 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, ImageIcon, Link2, LoaderCircle, Film, Radio, Trash2, X } from "lucide-react";
-import { useEffect, useState, type DragEvent } from "react";
-import { fetchMedia, imageToWebp, mediaToWebm, saveBlob } from "@/lib/convert";
+import {
+  ClipboardPaste,
+  Download,
+  FolderOpen,
+  ImageIcon,
+  Link2,
+  LoaderCircle,
+  Film,
+  Radio,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
+import {
+  abortedError,
+  fetchMedia,
+  imageToWebp,
+  isAbortError,
+  mediaToWebm,
+  saveBlob,
+  type SaveDirectory,
+} from "@/lib/convert";
+import { parseLinks } from "@/lib/links";
 import { resolveTweet } from "@/lib/resolve-tweet";
 import { broadcastIdFromUrl, type MediaItem, type TweetCard } from "@/lib/tweet";
 import type { BroadcastJob } from "@/lib/broadcast-types";
@@ -10,9 +30,23 @@ import type { BroadcastJob } from "@/lib/broadcast-types";
 export const Route = createFileRoute("/")({ component: Home });
 
 type RowState = { status: "idle" | "busy" | "done" | "error"; note: string };
+type Naming = "author_id_index" | "date_author_id_index" | "id_index";
 
 const HISTORY_KEY = "ori-recent-links";
 const COOKIE_KEY = "ori-x-cookie";
+const NAMING_KEY = "ori-file-naming";
+
+function tweetDate(tweet: TweetCard): string {
+  try {
+    const ms = Number((BigInt(tweet.id) >> 22n) + 1288834974657n);
+    if (ms > 946684800000 && ms < 4102444800000) {
+      return new Date(ms).toISOString().slice(0, 10).replace(/-/g, "");
+    }
+  } catch {
+    // Fall back to today's date for non-numeric ids.
+  }
+  return new Date().toISOString().slice(0, 10).replace(/-/g, "");
+}
 const ACTIVE_JOB_STATUSES: BroadcastJob["status"][] = [
   "queued",
   "probing",
@@ -104,8 +138,16 @@ function extOf(url: string, fallback: string) {
   return fallback;
 }
 
-function fileBase(tweet: TweetCard, index: number) {
+function rowKey(tweet: TweetCard, item: MediaItem): string {
+  return `${tweet.id}:${item.id}`;
+}
+
+function fileBase(tweet: TweetCard, index: number, naming: Naming) {
   const who = tweet.authorHandle || "x";
+  if (naming === "date_author_id_index") {
+    return `${tweetDate(tweet)}_${who}_${tweet.id}_${index + 1}`;
+  }
+  if (naming === "id_index") return `${tweet.id}_${index + 1}`;
   return `${who}_${tweet.id}_${index + 1}`;
 }
 
@@ -121,8 +163,9 @@ function Home() {
   const [webp, setWebp] = useState(true);
   const [webm, setWebm] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [lookupProgress, setLookupProgress] = useState("");
   const [error, setError] = useState("");
-  const [tweet, setTweet] = useState<TweetCard | null>(null);
+  const [tweets, setTweets] = useState<TweetCard[]>([]);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [recent, setRecent] = useState<string[]>([]);
   const [cookie, setCookie] = useState("");
@@ -131,16 +174,35 @@ function Home() {
   const [cookieOpen, setCookieOpen] = useState(false);
   const [cookieDragOver, setCookieDragOver] = useState(false);
   const [cookieNote, setCookieNote] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [naming, setNaming] = useState<Naming>("author_id_index");
+  const [dirHandle, setDirHandle] = useState<SaveDirectory | null>(null);
+  const controllers = useRef<Record<string, AbortController>>({});
 
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]");
       if (Array.isArray(saved)) setRecent(saved.filter((item) => typeof item === "string").slice(0, 6));
       setCookie(sessionStorage.getItem(COOKIE_KEY) ?? "");
+      const savedNaming = localStorage.getItem(NAMING_KEY);
+      if (
+        savedNaming === "author_id_index" ||
+        savedNaming === "date_author_id_index" ||
+        savedNaming === "id_index"
+      ) {
+        setNaming(savedNaming);
+      }
     } catch {
       setRecent([]);
     }
+    const activeControllers = controllers.current;
+    return () => {
+      for (const controller of Object.values(activeControllers)) controller.abort();
+    };
   }, []);
+
+  useEffect(() => {
+    localStorage.setItem(NAMING_KEY, naming);
+  }, [naming]);
 
   useEffect(() => {
     let alive = true;
@@ -317,26 +379,77 @@ function Home() {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
   }
 
-  async function search(link: string) {
-    const trimmed = link.trim();
-    if (!trimmed) return;
+  async function pasteLink() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text.trim()) setUrl(text.trim());
+      else setError("클립보드가 비어 있습니다.");
+    } catch {
+      setError("클립보드를 읽지 못했습니다. 직접 붙여넣어 주세요.");
+    }
+  }
+
+  async function pickDirectory() {
+    const picker = (
+      window as unknown as { showDirectoryPicker?: () => Promise<SaveDirectory> }
+    ).showDirectoryPicker;
+    if (!picker) {
+      setError("이 브라우저는 저장 폴더 선택을 지원하지 않습니다. 기본 다운로드 폴더를 사용합니다.");
+      return;
+    }
+    try {
+      const handle = await picker();
+      if (handle.requestPermission) {
+        const permission = await handle.requestPermission({ mode: "readwrite" });
+        if (permission !== "granted") {
+          setError("저장 폴더에 쓰기 권한이 필요합니다.");
+          return;
+        }
+      }
+      setDirHandle(handle);
+      setError("");
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === "AbortError") return;
+      setError("저장 폴더를 선택하지 못했습니다.");
+    }
+  }
+
+  async function search(raw: string) {
+    const links = parseLinks(raw);
+    if (links.length === 0) {
+      setError("X 게시물 또는 방송 링크를 찾지 못했습니다. 링크를 확인해 주세요.");
+      return;
+    }
     setBusy(true);
     setError("");
-    setTweet(null);
+    setTweets([]);
     setRows({});
+    const cards: TweetCard[] = [];
+    const failures: string[] = [];
     try {
-      if (broadcastIdFromUrl(trimmed)) {
-        // Broadcast links are recorded server-side with yt-dlp in a queue.
-        await queueRequest({ action: "enqueue", url: trimmed, webm });
-        remember(trimmed);
-        return;
+      for (let index = 0; index < links.length; index += 1) {
+        const trimmed = links[index]!;
+        setLookupProgress(links.length > 1 ? `${index + 1}/${links.length} 조회 중` : "");
+        try {
+          if (broadcastIdFromUrl(trimmed)) {
+            // Broadcast links are recorded server-side with yt-dlp in a queue.
+            await queueRequest({ action: "enqueue", url: trimmed, webm });
+            remember(trimmed);
+            continue;
+          }
+          const card = await lookup({ data: { url: trimmed, cookie } });
+          cards.push(card);
+          setTweets([...cards]);
+          remember(trimmed);
+        } catch (cause) {
+          failures.push(
+            `${trimmed}: ${cause instanceof Error ? cause.message : "가져오기에 실패했습니다."}`,
+          );
+        }
       }
-      const card = await lookup({ data: { url: trimmed, cookie } });
-      setTweet(card);
-      remember(trimmed);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "가져오기에 실패했습니다.");
+      if (failures.length > 0) setError(failures.join("\n"));
     } finally {
+      setLookupProgress("");
       setBusy(false);
     }
   }
@@ -345,48 +458,85 @@ function Home() {
     setRows((current) => ({ ...current, [id]: state }));
   }
 
-  async function downloadOne(item: MediaItem, index: number) {
-    if (!tweet) return;
-    const base = fileBase(tweet, index);
+  function cancelDownload(key: string) {
+    controllers.current[key]?.abort();
+    setRows((current) =>
+      current[key]?.status === "busy" ? { ...current, [key]: { status: "busy", note: "취소 중…" } } : current,
+    );
+  }
+
+  async function downloadOne(tweet: TweetCard, item: MediaItem, index: number) {
+    const key = rowKey(tweet, item);
+    const base = fileBase(tweet, index, naming);
     const session = tweet.needsAuth ? cookie : "";
-    setRow(item.id, { status: "busy", note: "받는 중" });
+    if (controllers.current[key]) return;
+    const controller = new AbortController();
+    controllers.current[key] = controller;
+    const { signal } = controller;
+    setRow(key, { status: "busy", note: "받는 중" });
     try {
-      const file = await fetchMedia(item.url, session || undefined);
+      const file = await fetchMedia(item.url, {
+        cookie: session || undefined,
+        signal,
+        onProgress: (loaded, total) => {
+          if (signal.aborted) return;
+          const note =
+            total && total > 0
+              ? `받는 중 ${Math.min(99, Math.round((loaded / total) * 100))}% (${formatBytes(loaded)} / ${formatBytes(total)})`
+              : `받는 중 ${formatBytes(loaded)}`;
+          setRow(key, { status: "busy", note });
+        },
+      });
+      if (signal.aborted) throw abortedError();
       if (item.kind === "photo" && webp) {
-        setRow(item.id, { status: "busy", note: "WEBP로 변환 중" });
-        saveBlob(await imageToWebp(file), `${base}.webp`);
+        setRow(key, { status: "busy", note: "WEBP로 변환 중" });
+        const converted = await imageToWebp(file, signal);
+        await saveBlob(converted, `${base}.webp`, dirHandle);
       } else if (item.kind !== "photo" && webm) {
-        setRow(item.id, { status: "busy", note: "WEBM 준비 중" });
+        setRow(key, { status: "busy", note: "WEBM 준비 중" });
         try {
-          const blob = await mediaToWebm(file, (ratio) => {
-            const pct = Math.min(99, Math.round(ratio * 100));
-            setRow(item.id, { status: "busy", note: `WEBM ${pct}%` });
-          });
-          saveBlob(blob, `${base}.webm`);
-        } catch {
+          const blob = await mediaToWebm(
+            file,
+            (ratio) => {
+              if (signal.aborted) return;
+              const pct = Math.min(99, Math.round(ratio * 100));
+              setRow(key, { status: "busy", note: `WEBM ${pct}%` });
+            },
+            signal,
+          );
+          if (signal.aborted) throw abortedError();
+          await saveBlob(blob, `${base}.webm`, dirHandle);
+        } catch (cause) {
+          if (signal.aborted || isAbortError(cause)) throw abortedError();
           // Fallback to original mp4 if browser/wasm lacks VP9/Opus support
-          saveBlob(file, `${base}.mp4`);
-          setRow(item.id, { status: "done", note: "WEBM 변환 불가 → MP4 저장됨" });
+          await saveBlob(file, `${base}.mp4`, dirHandle);
+          setRow(key, { status: "done", note: "WEBM 변환 불가 → MP4 저장됨" });
           return;
         }
       } else {
         const ext = item.kind === "photo" ? extOf(item.url, "jpg") : "mp4";
-        saveBlob(file, `${base}.${ext}`);
+        await saveBlob(file, `${base}.${ext}`, dirHandle);
       }
-      setRow(item.id, { status: "done", note: "저장됨" });
+      if (signal.aborted) throw abortedError();
+      setRow(key, { status: "done", note: "저장됨" });
     } catch (cause) {
-      setRow(item.id, {
-        status: "error",
-        note: cause instanceof Error ? cause.message : "저장 실패",
-      });
+      if (signal.aborted || isAbortError(cause)) {
+        setRow(key, { status: "idle", note: "취소됨" });
+      } else {
+        setRow(key, {
+          status: "error",
+          note: cause instanceof Error ? cause.message : "저장 실패",
+        });
+      }
+    } finally {
+      if (controllers.current[key] === controller) delete controllers.current[key];
     }
   }
 
-  async function downloadAll() {
-    if (!tweet) return;
+  async function downloadAll(tweet: TweetCard) {
     for (let index = 0; index < tweet.items.length; index += 1) {
       const item = tweet.items[index];
-      if (item) await downloadOne(item, index);
+      if (item) await downloadOne(tweet, item, index);
     }
   }
 
@@ -414,20 +564,36 @@ function Home() {
         }}
       >
         <label className="mb-2 block text-sm font-medium text-ink" htmlFor="link">
-          게시물·방송 링크
+          게시물·방송 링크 (여러 개는 줄바꿈으로 구분)
         </label>
         <div className="flex flex-col gap-2 sm:flex-row">
-          <div className="flex min-h-12 flex-1 items-center gap-2 rounded-xl border border-line bg-bg px-3">
-            <Link2 className="size-4 shrink-0 text-muted" aria-hidden="true" />
-            <input
+          <div className="flex min-h-12 flex-1 items-start gap-2 rounded-xl border border-line bg-bg px-3 py-1">
+            <Link2 className="mt-3 size-4 shrink-0 text-muted" aria-hidden="true" />
+            <textarea
               id="link"
               value={url}
               onChange={(event) => setUrl(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                  event.preventDefault();
+                  void search(url);
+                }
+              }}
+              rows={url.includes("\n") ? 3 : 1}
               placeholder="https://x.com/user/status/… 또는 x.com/i/broadcasts/…"
-              className="h-11 w-full bg-transparent text-base text-ink outline-none placeholder:text-muted"
+              className="min-h-11 w-full resize-none bg-transparent py-2.5 text-base text-ink outline-none placeholder:text-muted"
               autoComplete="off"
               spellCheck={false}
             />
+            <button
+              type="button"
+              onClick={() => void pasteLink()}
+              className="mt-2 inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-line px-2 text-xs text-muted hover:text-ink"
+              aria-label="클립보드에서 붙여넣기"
+            >
+              <ClipboardPaste className="size-3.5" aria-hidden="true" />
+              붙여넣기
+            </button>
           </div>
           <button
             type="submit"
@@ -435,7 +601,7 @@ function Home() {
             className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-accent px-5 text-base font-medium text-accent-ink disabled:opacity-50"
           >
             {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
-            찾기
+            {busy ? lookupProgress || "찾는 중" : "찾기"}
           </button>
         </div>
 
@@ -463,6 +629,46 @@ function Home() {
           Broadcast 링크를 넣으면 서버 대기열에 추가됩니다. WEBM 체크 여부는 추가할 때 적용되고,
           방송은 서버의 ffmpeg로 변환합니다.
         </p>
+        <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3 sm:flex-row sm:flex-wrap sm:items-center">
+          <label className="flex min-h-10 items-center gap-2 text-xs text-muted">
+            파일 이름
+            <select
+              value={naming}
+              onChange={(event) => setNaming(event.target.value as Naming)}
+              className="h-9 rounded-lg border border-line bg-bg px-2 text-xs text-ink outline-none"
+            >
+              <option value="author_id_index">@작성자_게시물ID_번호 (기본)</option>
+              <option value="date_author_id_index">날짜_@작성자_게시물ID_번호</option>
+              <option value="id_index">게시물ID_번호</option>
+            </select>
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void pickDirectory()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3 text-xs font-medium text-ink hover:bg-bg"
+            >
+              <FolderOpen className="size-3.5" aria-hidden="true" />
+              저장 폴더 선택
+            </button>
+            {dirHandle ? (
+              <>
+                <span className="max-w-40 truncate text-xs text-muted" title={dirHandle.name}>
+                  {dirHandle.name || "선택한 폴더"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDirHandle(null)}
+                  className="h-9 rounded-lg border border-line px-3 text-xs text-muted hover:text-ink"
+                >
+                  해제
+                </button>
+              </>
+            ) : (
+              <span className="text-xs text-muted">기본 다운로드 폴더 사용</span>
+            )}
+          </div>
+        </div>
         <details
           className={`mt-4 rounded-xl transition-shadow ${cookieDragOver ? "ring-2 ring-accent ring-offset-2 ring-offset-surface" : ""}`}
           open={cookieOpen}
@@ -521,7 +727,7 @@ function Home() {
                   }}
                   className="h-9 rounded-lg border border-line px-3 text-xs text-muted hover:text-ink"
                 >
-                  쿠키 지우기
+                  저장된 쿠키 삭제
                 </button>
               ) : null}
             </div>
@@ -552,7 +758,10 @@ function Home() {
       </form>
 
       {error ? (
-        <p className="mt-4 rounded-xl border border-line bg-surface px-4 py-3 text-sm text-accent" role="alert">
+        <p
+          className="mt-4 rounded-xl border border-line bg-surface px-4 py-3 text-sm whitespace-pre-line text-accent"
+          role="alert"
+        >
           {error}
         </p>
       ) : null}
@@ -564,7 +773,7 @@ function Home() {
               <Radio className="size-4" aria-hidden="true" />
               방송 대기열
             </h2>
-            <p className="text-xs text-muted">한 번에 하나씩 처리됩니다</p>
+            <p className="text-xs text-muted">한 번에 하나씩 처리 · 서버 재시작 시 초기화됨</p>
           </div>
           <ul className="flex flex-col gap-2">
             {jobs.map((job) => {
@@ -682,7 +891,7 @@ function Home() {
         </section>
       ) : null}
 
-      {recent.length > 0 && !tweet ? (
+      {recent.length > 0 && tweets.length === 0 && !busy ? (
         <section className="mt-8">
           <h2 className="text-sm font-medium text-muted">최근 링크</h2>
           <ul className="mt-2 flex flex-col gap-2">
@@ -704,8 +913,8 @@ function Home() {
         </section>
       ) : null}
 
-      {tweet ? (
-        <section className="mt-8">
+      {tweets.map((tweet, tweetIndex) => (
+        <section key={`${tweet.id}-${tweetIndex}`} className="mt-8">
           <div className="mb-4 flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               {tweet.avatar ? (
@@ -718,7 +927,7 @@ function Home() {
             </div>
             <button
               type="button"
-              onClick={() => void downloadAll()}
+              onClick={() => void downloadAll(tweet)}
               className="inline-flex h-11 shrink-0 items-center gap-2 rounded-xl border border-line bg-surface px-3 text-sm font-medium text-ink"
             >
               <Download className="size-4" aria-hidden="true" />
@@ -728,9 +937,10 @@ function Home() {
           <p className="mb-4 line-clamp-4 text-sm text-muted">{tweet.text}</p>
           <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {tweet.items.map((item, index) => {
-              const row = rows[item.id];
+              const key = rowKey(tweet, item);
+              const row = rows[key];
               return (
-                <li key={item.id} className="overflow-hidden rounded-2xl border border-line bg-surface">
+                <li key={key} className="overflow-hidden rounded-2xl border border-line bg-surface">
                   <div className="relative aspect-square bg-bg">
                     {item.thumb ? (
                       <img src={item.thumb} alt="" className="size-full object-cover" />
@@ -748,34 +958,41 @@ function Home() {
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2 px-3 py-3">
-                    <p className="text-xs text-muted">
-                      {row?.note ??
-                        (item.width ? `${item.width}×${item.height}` : "원본 화질")}
+                    <p className="min-w-0 truncate text-xs text-muted">
+                      {row?.note ?? (item.width ? `${item.width}×${item.height}` : "원본 화질")}
                     </p>
-                    <button
-                      type="button"
-                      disabled={row?.status === "busy"}
-                      onClick={() => void downloadOne(item, index)}
-                      className="inline-flex h-11 items-center gap-1 rounded-xl bg-ink px-3 text-sm font-medium text-bg disabled:opacity-60"
-                    >
-                      {row?.status === "busy" ? (
-                        <LoaderCircle className="size-4 animate-spin" />
-                      ) : (
-                        <Download className="size-4" />
-                      )}
-                      저장
-                    </button>
+                    {row?.status === "busy" ? (
+                      <button
+                        type="button"
+                        onClick={() => cancelDownload(key)}
+                        className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl border border-line bg-surface px-3 text-sm font-medium text-ink"
+                      >
+                        <X className="size-4" aria-hidden="true" />
+                        취소
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void downloadOne(tweet, item, index)}
+                        className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl bg-ink px-3 text-sm font-medium text-bg"
+                      >
+                        <Download className="size-4" aria-hidden="true" />
+                        {row?.status === "error" ? "다시 시도" : "저장"}
+                      </button>
+                    )}
                   </div>
                 </li>
               );
             })}
           </ul>
-          <p className="mt-4 text-xs leading-relaxed text-muted">
-            게시물의 WEBM 변환은 브라우저에서, 방송(Broadcast)은 서버의 yt-dlp·ffmpeg로 처리합니다.
-            긴 영상은 시간이 걸립니다. 비공개·민감 게시물은 열리지 않을 수 있습니다. 저작권이 있는
-            파일은 허용된 범위에서만 저장하세요.
-          </p>
         </section>
+      ))}
+      {tweets.length > 0 ? (
+        <p className="mt-4 text-xs leading-relaxed text-muted">
+          게시물의 WEBM 변환은 브라우저에서, 방송(Broadcast)은 서버의 yt-dlp·ffmpeg로 처리합니다.
+          긴 영상은 시간이 걸립니다. 비공개·민감 게시물은 열리지 않을 수 있습니다. 저작권이 있는
+          파일은 허용된 범위에서만 저장하세요.
+        </p>
       ) : null}
 
       <footer className="mt-12 border-t border-line pt-4 text-center text-xs leading-relaxed text-muted">
